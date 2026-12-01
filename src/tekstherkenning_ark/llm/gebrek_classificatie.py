@@ -115,6 +115,10 @@ class ScheurLLM(LLMClassifier):
     ----------
     afstand_van_startrak_m : float | NietBeschikbaar
         Afstand van het startrak in meters.
+    start_object_id : str | NietBeschikbaar
+        ID van het beginobject, zoals een paal of kesp.
+    eind_object_id : str | NietBeschikbaar
+        ID van het eindobject. Blijft leeg als slechts één ID wordt genoemd.
     lengte_cm : float | NietBeschikbaar
         Lengte van de scheur in centimeters.
     scheurwijdte_mm : float | NietBeschikbaar
@@ -134,6 +138,14 @@ of NietBeschikbaar.NIET_MEETBAAR als de waarde niet meetbaar is."""
         - Zoek naar 'Op X meter vanaf start rak' of 'vanaf startrak'.
         - Als een object genoemd wordt, zoals een brug, dan is dat het startrak.
         """,
+    )
+    start_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van begin object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID",
+    )
+    eind_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van eind object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID. Als alleen 1 ID wordt genoemd, bijvoorbeeld 'gebrek bij P1.12', laat je deze leeg.",
     )
     lengte_cm: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
@@ -156,6 +168,10 @@ class ScheurMetselwerkLLM(ScheurLLM):
         Maximale scheurwijdte in millimeters.
     afstand_van_startrak_m : float | NietBeschikbaar
         Afstand van het startrak in meters.
+    start_object_id : str | NietBeschikbaar
+        ID van het beginobject, zoals een paal of kesp.
+    eind_object_id : str | NietBeschikbaar
+        ID van het eindobject. Blijft leeg als slechts één ID wordt genoemd.
     afstand_van_waterlijn_cm : float | NietBeschikbaar
         Afstand van de waterlijn in centimeters.
     afstand_van_deksloof_cm : float | NietBeschikbaar
@@ -199,6 +215,10 @@ class ScheurHoutLLM(ScheurLLM):
         Lengte van de scheur in centimeters.
     scheurwijdte_mm : float | NietBeschikbaar
         Maximale scheurwijdte in millimeters.
+    start_object_id : str | NietBeschikbaar
+        ID van het beginobject, zoals een paal of kesp.
+    eind_object_id : str | NietBeschikbaar
+        ID van het eindobject. Blijft leeg als slechts één ID wordt genoemd.
     diepte_cm : float | NietBeschikbaar
         Diepte van de scheur in centimeters.
     orientatie : Literal["verticaal", "horizontaal"] | NietBeschikbaar
@@ -229,9 +249,9 @@ class GrondVoerendGatLLM(LLMClassifier):
     afstand_van_startrak_m : float | NietBeschikbaar
         Afstand van het startrak in meters.
     start_object_id : str | NietBeschikbaar
-        ID van begin object, zoals een paal of kesp. Extraheer alleen het ID.
+        ID van het beginobject, zoals een paal of kesp.
     eind_object_id : str | NietBeschikbaar
-        ID van eind object, zoals een paal of kesp. Extraheer alleen het ID. Als alleen 1 ID wordt genoemd, laat je deze leeg.
+        ID van het eindobject. Blijft leeg als slechts één ID wordt genoemd.
     breedte_cm : int | NietBeschikbaar
         Breedte van het gat in centimeters.
     hoogte_cm : int | NietBeschikbaar
@@ -256,7 +276,7 @@ class GrondVoerendGatLLM(LLMClassifier):
     )
     eind_object_id: str | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
-        description="ID van eind object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID. Als alleen 1 ID wordt genoemd, laat je deze leeg.",
+        description="ID van eind object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID. Als alleen 1 ID wordt genoemd, bijvoorbeeld 'gebrek bij P1.12', laat je deze leeg.",
     )
     breedte_cm: int | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
@@ -277,8 +297,16 @@ class BuikInWandLLM(LLMClassifier):
 
     Attributes
     ----------
-    afstand_van_startrak_m : float | NietBeschikbaar
-        Afstand van het startrak in meters.
+    start_buik_van_startrak_m_ingevuld : float | NietBeschikbaar
+        Afstand van het startrak in meters waar de buik begint.
+    eind_buik_van_startrak_m_ingevuld : float | NietBeschikbaar
+        Afstand van het startrak in meters waar de buik eindigt.
+    start_object_id : str | NietBeschikbaar
+        ID van het beginobject, zoals een paal of kesp.
+    eind_object_id : str | NietBeschikbaar
+        ID van het eindobject. Blijft leeg als slechts één ID wordt genoemd.
+    lengte_buik_m_ingevuld : float | NietBeschikbaar
+        Lengte van de buik in meters.
     uitbuiking_cm : int | NietBeschikbaar
         Mate van uitbuiging in centimeters.
     """
@@ -295,6 +323,14 @@ of NietBeschikbaar.NIET_MEETBAAR als de waarde niet meetbaar is."""
     eind_buik_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="Afstand van het startrak in meters waar de buik eindigt. Zoek naar 'buik eindigt op X meter vanaf start rak' of 'vanaf startrak'.",
+    )
+    start_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van begin object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID",
+    )
+    eind_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van eind object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID. Als alleen 1 ID wordt genoemd, bijvoorbeeld 'gebrek bij P1.12', laat je deze leeg.",
     )
     lengte_buik_m_ingevuld: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
@@ -315,6 +351,10 @@ class ScheefstandLLM(LLMClassifier):
         Direct uitgelezen startafstand van het startrak in meters.
     eind_scheefstand_van_startrak_m_ingevuld : float | NietBeschikbaar
         Direct uitgelezen eindafstand van het startrak in meters.
+    start_object_id : str | NietBeschikbaar
+        ID van het beginobject, zoals een paal of kesp.
+    eind_object_id : str | NietBeschikbaar
+        ID van het eindobject. Blijft leeg als slechts één ID wordt genoemd.
     lengte_scheefstand_m_ingevuld : float | NietBeschikbaar
         Direct uitgelezen lengte van de scheefstand in meters.
     hoek_graden : int | NietBeschikbaar
@@ -335,6 +375,14 @@ of NietBeschikbaar.NIET_MEETBAAR als de waarde niet meetbaar is."""
         default=NietBeschikbaar.LEEG,
         description="Afstand van het startrak in meters waar de scheefstand eindigt. Zoek naar 'scheefstand eindigt op X meter vanaf start rak' of 'vanaf startrak'.",
     )
+    start_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van begin object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID",
+    )
+    eind_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van eind object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID. Als alleen 1 ID wordt genoemd, bijvoorbeeld 'gebrek bij P1.12', laat je deze leeg.",
+    )
     lengte_scheefstand_m_ingevuld: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="Lengte van de scheefstand in meters. Zoek naar 'lengte scheefstand' of 'scheefstand is X meter lang'.",
@@ -352,6 +400,10 @@ class LokaalVerdwenenMetselwerkLLM(LLMClassifier):
     ----------
     afstand_van_startrak_m : float | NietBeschikbaar
         Afstand van het startrak in meters.
+    start_object_id : str | NietBeschikbaar
+        ID van het beginobject, zoals een paal of kesp.
+    eind_object_id : str | NietBeschikbaar
+        ID van het eindobject. Blijft leeg als slechts één ID wordt genoemd.
     breedte_cm : int | NietBeschikbaar
         Breedte van het verdwenen metselwerk in centimeters.
     hoogte_cm : int | NietBeschikbaar
@@ -370,6 +422,14 @@ of NietBeschikbaar.NIET_MEETBAAR als de waarde niet meetbaar is."""
     afstand_van_startrak_m: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="Afstand van het startrak in meters. Zoek naar 'vanaf start rak' of 'meter'.",
+    )
+    start_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van begin object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID",
+    )
+    eind_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van eind object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID. Als alleen 1 ID wordt genoemd, bijvoorbeeld 'gebrek bij P1.12', laat je deze leeg.",
     )
     breedte_cm: int | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
