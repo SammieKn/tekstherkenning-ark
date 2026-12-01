@@ -121,9 +121,7 @@ class ScheurLLM(LLMClassifier):
         Maximale scheurwijdte in millimeters.
     """
 
-    _systeem_prompt: ClassVar[
-        str
-    ] = """Je bent een expert in het analyseren van gebrekenomschrijvingen van kademuren.
+    _systeem_prompt: ClassVar[str] = """Je bent een expert in het analyseren van gebrekenomschrijvingen van kademuren.
 Extraheer informatie over scheuren uit de omschrijving.
 Gebruik NietBeschikbaar.LEEG als de informatie niet beschikbaar is,
 NietBeschikbaar.NIET_VAN_TOEPASSING als het veld niet van toepassing is,
@@ -230,6 +228,10 @@ class GrondVoerendGatLLM(LLMClassifier):
     ----------
     afstand_van_startrak_m : float | NietBeschikbaar
         Afstand van het startrak in meters.
+    start_object_id : str | NietBeschikbaar
+        ID van begin object, zoals een paal of kesp. Extraheer alleen het ID.
+    eind_object_id : str | NietBeschikbaar
+        ID van eind object, zoals een paal of kesp. Extraheer alleen het ID. Als alleen 1 ID wordt genoemd, laat je deze leeg.
     breedte_cm : int | NietBeschikbaar
         Breedte van het gat in centimeters.
     hoogte_cm : int | NietBeschikbaar
@@ -238,16 +240,23 @@ class GrondVoerendGatLLM(LLMClassifier):
         Diepte van het gat in centimeters.
     """
 
-    _systeem_prompt: ClassVar[str] = """Je bent een expert in het analyseren van gebrekenomschrijvingen van kademuren.
-Extraheer informatie over grondvoerende gaten uit de omschrijving.
-Dit zijn gaten achter het metselwerk waar grond doorheen kan stromen.
-Gebruik NietBeschikbaar.LEEG als de informatie niet beschikbaar is,
-NietBeschikbaar.NIET_VAN_TOEPASSING als het veld niet van toepassing is,
-of NietBeschikbaar.NIET_MEETBAAR als de waarde niet meetbaar is."""
+    _systeem_prompt: ClassVar[str] = """
+    Een grondvoerend gat is een gat in de bovenbouw van de kademuur waar grond doorheen kan stromen.
+    De bovenbouw is het deel van de kademuur boven de vloer, bijvoorbeeld het metselwerk of betonnen wand.
+    De vloer en onderloopsheidscherm zijn GEEN onderdeel van de bovenbouw.
+    """
 
     afstand_van_startrak_m: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="Afstand van het startrak in meters. Zoek naar 'vanaf start rak' of 'meter'.",
+    )
+    start_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van begin object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID",
+    )
+    eind_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van eind object, zoals een paal of kesp. Zoek naar patronen als P1.12 of K2.3. Extraheer alleen het ID. Als alleen 1 ID wordt genoemd, laat je deze leeg.",
     )
     breedte_cm: int | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
