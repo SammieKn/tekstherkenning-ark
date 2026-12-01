@@ -432,6 +432,77 @@ def test_from_nomic_csvs_keeps_unmatched_descriptions(tmp_path: Path) -> None:
     ]
 
 
+def test_from_nomic_csvs_preserves_textual_source_values(tmp_path: Path) -> None:
+    """Preserve numeric-looking text in every description source column."""
+    _create_nomic_csv_fixture(tmp_path)
+    row = {
+        "rak_id": "0001",
+        "rakdeel_id": "Constructie A",
+        "model_pad": "bovenbouw",
+        "codering": "0002",
+        "omschrijving": "0003",
+        "figuurnummer": "0004",
+        "bron_rij": "0005",
+        "bron": "0006",
+        "pagina": "0007",
+        "extractie_id": "0008",
+    }
+    _write_nomic_csv(tmp_path / "gebrekomschrijvingen.csv", tuple(row), [row])
+
+    rak = Rak.from_nomic_csvs(tmp_path)
+    restored = Rak.model_validate_json(rak.model_dump_json())
+
+    assert restored.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].model_dump() == row
+
+
+def test_from_nomic_csvs_routes_descriptions_to_existing_and_unmatched_nodes(tmp_path: Path) -> None:
+    """Route every source once, including descriptions with unknown targets."""
+    _create_nomic_csv_fixture(tmp_path)
+    columns = ("rak_id", "rakdeel_id", "model_pad", "codering", "omschrijving", "figuurnummer")
+    targets = [
+        ("", "rak", "R"),
+        ("Constructie A", "rakdeel", "RD"),
+        ("Constructie A", "bovenbouw", "B"),
+        ("Constructie A", "onderbouw", "O"),
+        ("Constructie A", "onderbouw/vloer", "V"),
+        ("Constructie A", "onderbouw/palen", "TESTRAK/P1.1/GB"),
+        ("Constructie A", "onderbouw/kespen", "TESTRAK/K1/GB"),
+        ("Onbekend", "bovenbouw", "UNKNOWN-RAKDEEL"),
+        ("Constructie A", "onderbouw/palen", "TESTRAK/P9.9/GB"),
+        ("Constructie A", "onderbouw/kespen", "TESTRAK/K9/GB"),
+        ("Constructie A", "onderbouw/onderloopsheidscherm", "UNKNOWN-SCHERM"),
+        ("Constructie A", "onbekend", "UNKNOWN-PATH"),
+    ]
+    rows = [
+        {
+            "rak_id": "TESTRAK",
+            "rakdeel_id": rakdeel_id,
+            "model_pad": model_pad,
+            "codering": codering,
+            "omschrijving": codering,
+            "figuurnummer": "",
+        }
+        for rakdeel_id, model_pad, codering in targets
+    ]
+    _write_nomic_csv(tmp_path / "gebrekomschrijvingen.csv", columns, rows)
+
+    rak = Rak.from_nomic_csvs(tmp_path)
+    rakdeel = rak.rakdelen[0]
+    assert [row.codering for row in rak.gebreksomschrijvingen] == ["R", "UNKNOWN-RAKDEEL"]
+    assert [row.codering for row in rakdeel.gebreksomschrijvingen] == [
+        "RD",
+        "TESTRAK/P9.9/GB",
+        "TESTRAK/K9/GB",
+        "UNKNOWN-SCHERM",
+        "UNKNOWN-PATH",
+    ]
+    assert [row.codering for row in rakdeel.bovenbouw.gebreksomschrijvingen] == ["B"]
+    assert [row.codering for row in rakdeel.onderbouw.gebreksomschrijvingen] == ["O"]
+    assert [row.codering for row in rakdeel.onderbouw.vloer.gebreksomschrijvingen] == ["V"]
+    assert [row.codering for row in rakdeel.onderbouw.palen[0].gebreksomschrijvingen] == ["TESTRAK/P1.1/GB"]
+    assert [row.codering for row in rakdeel.onderbouw.kespen[0].gebreksomschrijvingen] == ["TESTRAK/K1/GB"]
+
+
 def test_nomic_cli_loads_and_classifies_before_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Export classified Nomic rows without making external LLM requests."""
     from tekstherkenning_ark.cli import process_nomic_directory

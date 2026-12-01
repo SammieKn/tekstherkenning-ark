@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from typing import Literal
 
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, computed_field
 
-from tekstherkenning_ark.document.structured_table import StructuredTable
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.llm.gebrek_classificatie import (
     BuikInWandLLM,
@@ -20,7 +20,6 @@ from tekstherkenning_ark.llm.gebrek_classificatie import (
 )
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.utils import (
-    clean_string,
     contains_kesp_id,
     contains_paal_id,
     get_kesp_id,
@@ -29,6 +28,101 @@ from tekstherkenning_ark.utils import (
 )
 
 logger = get_logger(__name__)
+
+
+def _nomic_gebrek_rows(frame: pd.DataFrame) -> Iterator[tuple[tuple[str, str, str], dict]]:
+    """Yield Nomic defect rows with their hierarchy routing keys."""
+    columns = ("rakdeel_id", "model_pad", "codering", "omschrijving", "figuurnummer")
+    missing_columns = set(columns) - set(frame.columns)
+    if missing_columns:
+        raise ValueError(f"gebrekomschrijvingen.csv is missing required columns: {', '.join(sorted(missing_columns))}")
+
+    def value_as_text(value: object) -> str:
+        return "" if value is None or pd.isna(value) else str(value)
+
+    for row in frame.to_dict(orient="records"):
+        codering = value_as_text(row["codering"])
+        model_pad = value_as_text(row["model_pad"]).strip().lower().strip("/")
+        component_id = ""
+        if model_pad == "onderbouw/palen":
+            component_id = get_paal_id(codering) or ""
+        elif model_pad == "onderbouw/kespen":
+            component_id = get_kesp_id(codering) or ""
+        key = (value_as_text(row["rakdeel_id"]).strip(), model_pad, component_id)
+        yield key, row
+
+
+class GebrekOmschrijving(BaseModel):
+    """Een oorspronkelijke Nomic-rij met een gebrekomschrijving.
+
+    Attributes
+    ----------
+    rak_id : str
+        Identificatie van het rak.
+    rakdeel_id : str
+        Identificatie van het rakdeel.
+    model_pad : str
+        Locatie van het onderdeel in de modelhiërarchie.
+    codering : str
+        Codering van de gebrekomschrijving.
+    omschrijving : str
+        Oorspronkelijke beschrijving van één of meer gebreken.
+    figuurnummer : str
+        Figuurnummers uit de bron.
+    bron_rij : str
+        Oorspronkelijke rij uit de brontabel.
+    bron : str
+        Verwijzing naar de bron.
+    pagina : int | str | None
+        Paginanummer uit de bron, indien beschikbaar.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    rak_id: str = ""
+    rakdeel_id: str
+    model_pad: str
+    codering: str
+    omschrijving: str
+    figuurnummer: str
+    bron_rij: str = ""
+    bron: str = ""
+    pagina: int | str | None = None
+
+    @classmethod
+    def from_nomic_df(cls, frame: pd.DataFrame) -> dict[tuple[str, str, str], list[GebrekOmschrijving]]:
+        """Parse source rows and group them by rakdeel, model path and component.
+
+        Parameters
+        ----------
+        frame : pandas.DataFrame
+            Rows from ``gebrekomschrijvingen.csv``.
+
+        Returns
+        -------
+        dict[tuple[str, str, str], list[GebrekOmschrijving]]
+            Original descriptions grouped by hierarchy routing key.
+        """
+        grouped: dict[tuple[str, str, str], list[GebrekOmschrijving]] = {}
+        text_fields = (
+            "rak_id",
+            "rakdeel_id",
+            "model_pad",
+            "codering",
+            "omschrijving",
+            "figuurnummer",
+            "bron_rij",
+            "bron",
+        )
+        for key, row in _nomic_gebrek_rows(frame):
+            values = dict(row)
+            for field in text_fields:
+                value = values.get(field)
+                values[field] = "" if value is None or pd.isna(value) else str(value)
+            if "pagina" in values and pd.isna(values["pagina"]):
+                values["pagina"] = None
+            grouped.setdefault(key, []).append(cls(**values))
+        return grouped
 
 
 class Gebrek(BaseModel):
@@ -59,102 +153,6 @@ class Gebrek(BaseModel):
     @property
     def gebrek_type(self) -> str:
         return self.__class__.__name__
-
-    @classmethod
-    def from_nomic_df(cls, frame: pd.DataFrame) -> dict[tuple[str, str, str], list[Gebrek]]:
-        """Create generic defects grouped by rakdeel, model path, and component ID.
-
-        Parameters
-        ----------
-        frame : pandas.DataFrame
-            Rows from ``gebreken.csv``.
-
-        Returns
-        -------
-        dict[tuple[str, str, str], list[Gebrek]]
-            Generic defects keyed by ``(rakdeel_id, model_pad, component_id)``.
-        """
-        columns = ("rakdeel_id", "model_pad", "codering", "omschrijving", "figuurnummer")
-        missing_columns = set(columns) - set(frame.columns)
-        if missing_columns:
-            raise ValueError(f"gebreken.csv is missing required columns: {', '.join(sorted(missing_columns))}")
-
-        def value_as_text(value: object) -> str:
-            return "" if value is None or pd.isna(value) else str(value)
-
-        grouped: dict[tuple[str, str, str], list[Gebrek]] = {}
-        for row in frame.to_dict(orient="records"):
-            codering = value_as_text(row["codering"])
-            model_pad = value_as_text(row["model_pad"]).strip().lower().strip("/")
-            component_id = ""
-            if model_pad == "onderbouw/palen":
-                component_id = get_paal_id(codering) or ""
-            elif model_pad == "onderbouw/kespen":
-                component_id = get_kesp_id(codering) or ""
-            values = {
-                "codering": codering,
-                "omschrijving": value_as_text(row["omschrijving"]),
-                "figuurnummer": value_as_text(row["figuurnummer"]),
-            }
-            known_fields = set(cls.model_fields) | set(cls.model_computed_fields)
-            values.update({key: value for key, value in row.items() if key not in known_fields})
-            if "gebrek_type" in row:
-                values["nomic_gebrek_type"] = row["gebrek_type"]
-            gebrek = cls(**values)
-            key = (value_as_text(row["rakdeel_id"]).strip(), model_pad, component_id)
-            grouped.setdefault(key, []).append(gebrek)
-        return grouped
-
-    @classmethod
-    async def from_doc_tables(cls, structured_table: StructuredTable | None) -> list[Gebrek]:
-        """Maak een lijst van Gebrek instanties uit een structured table.
-
-        Parameters
-        ----------
-        structured_table : StructuredTable | None
-            Structured table met gebrek informatie.
-
-        Returns
-        -------
-        list[Gebrek]
-            Een lijst van Gebrek instanties.
-        """
-        if structured_table is None:
-            logger.warning(f"Geen {cls.__name__.lower()} tabel gevonden")
-            return []
-
-        # Get columns
-        codering_col = structured_table.get_column(header_in="Gebrekcodering")
-        omschrijving_col = structured_table.get_column(header_in="Omschrijving")
-        figuurnummer_col = structured_table.get_column(header_in="Figuurnummer")
-
-        if not codering_col and not omschrijving_col and not figuurnummer_col:
-            logger.error("Could not find any required columns in gebreken table")
-            return []
-
-        # Parsing logica om Gebrek instanties te maken
-        list_gebreken = []
-
-        for row_idx in range(structured_table.num_rows):
-            codering_val = clean_string(codering_col.values[row_idx]) if codering_col else ""
-
-            # Stop at empty or dash rows
-            if codering_val == "-" or codering_val == "":
-                break
-
-            gebrek_instance = cls(
-                codering=codering_val,
-                omschrijving=omschrijving_col.values[row_idx] if omschrijving_col else "",
-                figuurnummer=figuurnummer_col.values[row_idx] if figuurnummer_col else "",
-            )
-            list_gebreken.append(gebrek_instance)
-
-        # Classificeer elk gebrek naar een specifiek subtype indien mogelijk (parallel)
-        classificatie_taken = [cls.classify_gebrek(gebrek) for gebrek in list_gebreken]
-        resultaten = await asyncio.gather(*classificatie_taken)
-        list_gebreken = [g for sublijst in resultaten for g in sublijst]
-
-        return list_gebreken
 
     @staticmethod
     async def classify_gebrek(gebrek: Gebrek) -> list[Gebrek]:

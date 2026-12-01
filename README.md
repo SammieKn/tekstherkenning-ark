@@ -64,7 +64,11 @@ aangemaakt als die nog niet bestaat. Een classificatiefout wordt gemeld en lever
 
 `Rak.from_nomic_csvs(csv_dir)` leest de oorspronkelijke gebrekomschrijvingen in op de
 bijbehorende onderdelen, zonder een LLM aan te roepen. De bronrijen staan in
-`gebreksomschrijvingen`; `gebreken` bevat alleen resultaten die later zijn toegevoegd.
+`gebreksomschrijvingen` als `GebrekOmschrijving`-objecten; bekende bronkolommen en
+extra CSV-kolommen worden als tekst ingelezen en blijven behouden, ook cijfers met voorloopnullen.
+Omschrijvingen zonder bekend rakdeel komen op het rak terecht; onbekende onderdelen of
+modelpaden worden op het bijbehorende rakdeel bewaard. `gebreken` bevat alleen resultaten
+die later zijn toegevoegd.
 Een Excel-export van een onbewerkt ingelezen rak bevat daarom nog geen geclassificeerde gebreken.
 
 Het bestaande script `uv run python scripts\nomic_csv_to_excel.py --csv-dir <map>`

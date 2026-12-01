@@ -127,7 +127,8 @@ class Rak(RakBaseModel):
                     raise FileNotFoundError(f"Required Nomic CSV file not found: {path}")
             else:
                 logger.info(f"Reading {path}")
-                frame = pd.read_csv(path, keep_default_na=False)
+                dtype = str if class_name == "GebrekOmschrijving" else None
+                frame = pd.read_csv(path, keep_default_na=False, dtype=dtype)
             parsed[class_name] = parsers[class_name](frame)
 
         rak_objects = parsed["Rak"]
