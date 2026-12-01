@@ -125,12 +125,6 @@ class ScheurLLM(LLMClassifier):
         Maximale scheurwijdte in millimeters.
     """
 
-    _systeem_prompt: ClassVar[str] = """Je bent een expert in het analyseren van gebrekenomschrijvingen van kademuren.
-Extraheer informatie over scheuren uit de omschrijving.
-Gebruik NietBeschikbaar.LEEG als de informatie niet beschikbaar is,
-NietBeschikbaar.NIET_VAN_TOEPASSING als het veld niet van toepassing is,
-of NietBeschikbaar.NIET_MEETBAAR als de waarde niet meetbaar is."""
-
     afstand_van_startrak_m: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="""
@@ -149,11 +143,11 @@ of NietBeschikbaar.NIET_MEETBAAR als de waarde niet meetbaar is."""
     )
     lengte_cm: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
-        description="De lengte van de scheur in centimeters. Kan aangegeven worden als 'lengte', 'hoogte', ... Belangrijkste is dat de dimensie toegewezen wordt aan de scheur",
+        description="De lengte van de scheur in centimeters. Kan aangegeven worden als 'lengte', 'hoogte', ... Belangrijkste is dat de dimensie toegewezen wordt aan de scheur, niet de localisatie van de scheur.",
     )
     scheurwijdte_mm: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
-        description="Maximale scheurwijdte in millimeters. Vaak aangegeven als 'SW' of 'scheurwijdte'.",
+        description="Maximale scheurwijdte van de scheur in millimeters. Vaak aangeduid als 'SW' of 'scheurwijdte'.",
     )
 
 
@@ -182,19 +176,23 @@ class ScheurMetselwerkLLM(ScheurLLM):
         Oriëntatie van de scheur.
     """
 
-    _systeem_prompt: ClassVar[str] = """Je bent een expert in het analyseren van gebrekenomschrijvingen van kademuren.
-Extraheer informatie over scheuren in metselwerk uit de omschrijving.
-Gebruik NietBeschikbaar.LEEG als de informatie niet beschikbaar is,
-NietBeschikbaar.NIET_VAN_TOEPASSING als het veld niet van toepassing is,
-of NietBeschikbaar.NIET_MEETBAAR als de waarde niet meetbaar is."""
+    _systeem_prompt: ClassVar[str] = """
+    Een scheur metselwerk is een scheur die voorkomt in de metselwerkconstructies van kademuren.
+    Het gaat om de bovenbouw van de kademuur, ofwel de wand.
+    Onderstaande gevallen zijn GEEN scheuren:
+        - dilataties in de kademuur
+        - kieren
+        - voegwerk dat loskomt
+        - uitgebroken dekslofen
+    """
 
     afstand_van_waterlijn_cm: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
-        description="Afstand van de waterlijn in centimeters. Zoek naar 'waterlijn' of 'WL'.",
+        description="Afstand van de waterlijn tot de scheur in centimeters. Zoek naar 'waterlijn' of 'WL'.",
     )
     afstand_van_deksloof_cm: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
-        description="Afstand van de deksloof in centimeters. Zoek naar 'deksloof'.",
+        description="Afstand van de deksloof tot de scheur in centimeters. Zoek naar 'deksloof'.",
     )
     is_inprikbaar: bool | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
@@ -225,11 +223,9 @@ class ScheurHoutLLM(ScheurLLM):
         Oriëntatie van de scheur.
     """
 
-    _systeem_prompt: ClassVar[str] = """Je bent een expert in het analyseren van gebrekenomschrijvingen van kademuren.
-Extraheer informatie over scheuren in hout (palen, kespen) uit de omschrijving.
-Gebruik NietBeschikbaar.LEEG als de informatie niet beschikbaar is,
-NietBeschikbaar.NIET_VAN_TOEPASSING als het veld niet van toepassing is,
-of NietBeschikbaar.NIET_MEETBAAR als de waarde niet meetbaar is."""
+    _systeem_prompt: ClassVar[str] = """
+    Een scheur in hout betreft een scheur in palen, kespen of de vloer van een kademuur.
+    """
 
     diepte_cm: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
