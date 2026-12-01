@@ -4,7 +4,6 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from tekstherkenning_ark import constants, utils
-from tekstherkenning_ark.document.structured_table import StructuredTable
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
@@ -87,56 +86,6 @@ class ToestandOnderdeel(BaseModel):
 
         return self
 
-    @classmethod
-    def from_toestandbepaling_table(cls, structured_table: StructuredTable | None) -> list[ToestandOnderdeel]:
-        """Parse toestandsbepaling table from structured table.
-
-        Parameters
-        ----------
-        structured_table : StructuredTable | None
-            Structured table containing toestandsbepaling data.
-
-        Returns
-        -------
-        list[ToestandOnderdeel]
-            List of ToestandOnderdeel instances representing the condition status of construction components.
-        """
-
-        if structured_table is None:
-            logger.warning("Geen toestandsbepaling tabel gevonden")
-            return []
-
-        # Get columns
-        constructieonderdeel_col = structured_table.get_column(header_in="Constructieonderdeel")
-        aangetast_col = structured_table.get_column(header_in="Aangetast")
-
-        if constructieonderdeel_col is None or aangetast_col is None:
-            logger.error("Could not find required columns in toestandsbepaling table")
-            return []
-
-        toestandsbepaling_list: list[ToestandOnderdeel] = []
-
-        num_rows = len(constructieonderdeel_col.values)
-
-        for row_idx in range(num_rows):
-            constructieonderdeel = utils.clean_string(constructieonderdeel_col.values[row_idx])
-            aangetast = utils.clean_string(aangetast_col.values[row_idx])
-
-            if constructieonderdeel:  # Skip empty rows
-                aangetast_clean = utils.parse_ja_nee(aangetast)
-
-                if isinstance(aangetast_clean, (bool, NietBeschikbaar, OnverwachtResultaat)):
-                    toestand_onderdeel = cls(
-                        constructie_onderdeel=constructieonderdeel,
-                        aangetast=aangetast_clean,
-                    )
-                    toestandsbepaling_list.append(toestand_onderdeel)
-                else:
-                    logger.warning(
-                        f"Onverwacht resultaat '{aangetast_clean}' voor '{constructieonderdeel}', wordt overgeslagen."
-                    )
-
-        return toestandsbepaling_list
 
     def is_vloer(self) -> bool:
         """Check if this ToestandOnderdeel is classified as a 'vloer' based on its constructie_onderdeel."""

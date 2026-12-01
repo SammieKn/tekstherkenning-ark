@@ -19,7 +19,7 @@ from tekstherkenning_ark.enums import AansluitingStatus, MateriaalBovenbouw, Nie
 from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
-from tekstherkenning_ark.models.gebrek import Gebrek, ScheurHout
+from tekstherkenning_ark.models.gebrek import Gebrek, GebrekOmschrijving, ScheurHout
 from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.paal import Paal
@@ -175,7 +175,17 @@ def test_process_rak_enriches_missing_fields_and_classifies_generic_defects(monk
         bouwjaar=1990,
         bovenbouw=Bovenbouw(),
         onderbouw=Onderbouw(palen=[], kespen=[]),
-        gebreken=[Gebrek(codering="GB1", omschrijving="Een scheur.", figuurnummer="")],
+        gebreksomschrijvingen=[
+            GebrekOmschrijving(
+                rakdeel_id="Constructie A",
+                model_pad="rakdeel",
+                codering="GB1",
+                omschrijving="Een scheur.",
+                figuurnummer="2",
+                citaat="Broncitaat",
+                gebrek_type="ScheurHout",
+            )
+        ],
     )
     rak = Rak(rakdelen=[rakdeel], raknaam="TESTRAK", totale_lengte_m=12.0)
 
@@ -194,4 +204,18 @@ def test_process_rak_enriches_missing_fields_and_classifies_generic_defects(monk
     assert rakdeel.bouwjaar == 1990
     assert rakdeel.lengte_m_omschrijving == 10.5
     assert isinstance(rakdeel.gebreken[0], ScheurHout)
+    assert rakdeel.gebreken[0].codering == "GB1"
+    assert rakdeel.gebreken[0].figuurnummer == "2"
+    assert rakdeel.gebreken[0].citaat == "Broncitaat"
+    assert rakdeel.gebreken[0].nomic_gebrek_type == "ScheurHout"
+    assert rakdeel.gebreksomschrijvingen[0].omschrijving == "Een scheur."
     assert rakdeel.onderbouw.materiaal is NietBeschikbaar.LEEG
+
+    with pytest.raises(ValueError, match="clear them"):
+        asyncio.run(process_rak(rak))
+    assert RakdeelOmschrijving.classificeer_omschrijving.call_count == 1
+
+    rak.clear_classified_gebreken()
+    asyncio.run(process_rak(rak))
+    assert len(rakdeel.gebreken) == 1
+    assert rakdeel.gebreken[0].codering == "GB1"

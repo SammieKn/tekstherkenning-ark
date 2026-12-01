@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-import pickle
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -11,7 +9,6 @@ from pydantic import ConfigDict, computed_field
 
 from tekstherkenning_ark import constants
 from tekstherkenning_ark.constants import DATA_DIR
-from tekstherkenning_ark.document.smart_document import SmartDocument
 from tekstherkenning_ark.export_utils import (
     NOMIC_DOCUMENT_TABLE_NAME,
     NOMIC_SAMENVATTING_TABLE_NAME,
@@ -25,7 +22,7 @@ from tekstherkenning_ark.export_utils import (
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
-from tekstherkenning_ark.models.gebrek import Gebrek
+from tekstherkenning_ark.models.gebrek import GebrekOmschrijving
 from tekstherkenning_ark.models.houtmonster import Houtmonster
 from tekstherkenning_ark.models.kesp import Kesp
 from tekstherkenning_ark.models.nomic_record import NomicRecord
@@ -111,7 +108,7 @@ class Rak(RakBaseModel):
             "Boorweerstandsmeting": Boorweerstandsmeting.from_nomic_df,
             "Paal": Paal.from_nomic_df,
             "Kesp": Kesp.from_nomic_df,
-            "Gebrek": Gebrek.from_nomic_df,
+            "GebrekOmschrijving": GebrekOmschrijving.from_nomic_df,
             "ToestandOnderdeel": ToestandOnderdeel.from_nomic_df,
             "Houtmonster": Houtmonster.from_nomic_df,
             "NomicDocument": NomicRecord.from_nomic_df,
@@ -193,35 +190,35 @@ class Rak(RakBaseModel):
             rakdeel.toestand_onderdelen.extend(toestanden)
             rakdeel.assign_toestandsbepalingen_to_children()
 
-        gebreken_by_target: dict[tuple[str, str, str], list[Gebrek]] = parsed["Gebrek"]
-        for (rakdeel_id, model_pad, component_id), gebreken in gebreken_by_target.items():
+        omschrijvingen_by_target: dict[tuple[str, str, str], list[GebrekOmschrijving]] = parsed["GebrekOmschrijving"]
+        for (rakdeel_id, model_pad, component_id), omschrijvingen in omschrijvingen_by_target.items():
             rakdeel = rakdeel_by_id.get(rakdeel_id)
             if rakdeel is None:
-                rak.gebreken.extend(gebreken)
+                rak.gebreksomschrijvingen.extend(omschrijvingen)
                 if rakdeel_id:
                     logger.warning(f"Gebreken refer to unknown rakdeel {rakdeel_id!r}; assigned to Rak")
                 continue
             if model_pad in {"", "rakdeel"}:
-                rakdeel.gebreken.extend(gebreken)
+                rakdeel.gebreksomschrijvingen.extend(omschrijvingen)
             elif model_pad == "bovenbouw":
-                rakdeel.bovenbouw.gebreken.extend(gebreken)
+                rakdeel.bovenbouw.gebreksomschrijvingen.extend(omschrijvingen)
             elif model_pad == "onderbouw":
-                rakdeel.onderbouw.gebreken.extend(gebreken)
+                rakdeel.onderbouw.gebreksomschrijvingen.extend(omschrijvingen)
             elif model_pad == "onderbouw/vloer" and rakdeel.onderbouw.vloer is not None:
-                rakdeel.onderbouw.vloer.gebreken.extend(gebreken)
+                rakdeel.onderbouw.vloer.gebreksomschrijvingen.extend(omschrijvingen)
             elif model_pad == "onderbouw/onderloopsheidscherm" and rakdeel.onderbouw.onderloopsheidscherm is not None:
-                rakdeel.onderbouw.onderloopsheidscherm.gebreken.extend(gebreken)
+                rakdeel.onderbouw.onderloopsheidscherm.gebreksomschrijvingen.extend(omschrijvingen)
             elif model_pad == "onderbouw/palen":
                 paal = paal_by_key.get((rakdeel_id, component_id))
-                (paal.gebreken if paal else rakdeel.gebreken).extend(gebreken)
+                (paal.gebreksomschrijvingen if paal else rakdeel.gebreksomschrijvingen).extend(omschrijvingen)
             elif model_pad == "onderbouw/kespen":
                 kesp = next(
                     (item for item in rakdeel.onderbouw.kespen if item.kesp_nummer == component_id),
                     None,
                 )
-                (kesp.gebreken if kesp else rakdeel.gebreken).extend(gebreken)
+                (kesp.gebreksomschrijvingen if kesp else rakdeel.gebreksomschrijvingen).extend(omschrijvingen)
             else:
-                rakdeel.gebreken.extend(gebreken)
+                rakdeel.gebreksomschrijvingen.extend(omschrijvingen)
                 logger.warning(f"Unknown model_pad {model_pad!r}; assigned defects to rakdeel {rakdeel_id!r}")
 
         return rak
@@ -458,132 +455,8 @@ class Rak(RakBaseModel):
         print(f"Excel geëxporteerd naar: {export_pad}")
         return export_pad
 
-    @classmethod
-    def from_smart_document(cls, doc: SmartDocument, use_caching: bool = True) -> Rak:
-        """Maak een Rak-object en alle bijbehorende subobjecten aan vanuit een SmartDocument."""
 
-        cache_file = constants.CACHE_DIR / f"rak_{doc.document_name}.pkl"
-        if cache_file.exists() and use_caching:
-            logger.info(f"Loading cached Rak from {cache_file}")
-            rak_instance = pickle.loads(cache_file.read_bytes())
-            return rak_instance
 
-        raknaam = doc.get_raknaam()
-
-        # Laad palen, kespen en houtmonsters uit tabellen
-        paal_structured_table = doc.get_meettabel_fundering_paal()
-        palen_dict = Paal.from_doc_tables(paal_structured_table)
-
-        kesp_structured_table = doc.get_meettabel_fundering_kesp()
-        kespen_dict = Kesp.from_doc_tables(kesp_structured_table)
-
-        houtmonster_structured_table = doc.get_meettabel_houtmonsters()
-        houtmonsters = Houtmonster.from_doc_tables(houtmonster_structured_table)
-
-        cls.assign_houtmonsters_to_palen(palen_dict=palen_dict, houtmonsters=houtmonsters)
-
-        # Maak rakdelen aan (parallel via async)
-        rakdeel_sections = doc.get_rakdeel_secties()
-
-        async def maak_rakdelen_async():
-            rakdeel_taken = [
-                Rakdeel.from_smart_doc_section(
-                    section=section,
-                    palen_dict=palen_dict,
-                    kespen_dict=kespen_dict,
-                )
-                for section in rakdeel_sections
-            ]
-            return await asyncio.gather(*rakdeel_taken)
-
-        rakdelen = asyncio.run(maak_rakdelen_async())
-
-        # raknaam = doc.get_raknaam()
-        # totale_lengte_m = doc.get_rak_totale_lengte_m()
-        # opmerkingen = doc.get_rak_opmerkingen()
-
-        # Validate all constructie ids in palen and kespen are present in rakdelen, otherwise log a warning
-        rakdeel_ids = sorted([rd.rakdeel_id for rd in rakdelen])
-        gevonden_constructie_ids = sorted(list(set(list(palen_dict.keys()) + list(kespen_dict.keys()))))
-        for constructie_id in gevonden_constructie_ids:
-            if constructie_id and not any(
-                constructie_id.lower().startswith(rakdeel_id.lower()) for rakdeel_id in rakdeel_ids
-            ):
-                logger.warning(f"Constructie ID '{constructie_id}' found in palen/kespen but not in rakdelen")
-
-        # Create rak instance
-        rak_instance = cls(
-            rakdelen=list(rakdelen),
-            raknaam=raknaam,
-            totale_lengte_m=0.0,  # TODO
-            opmerkingen="",
-        )
-
-        # Check if all palen, kespen and houtmonsters are correctly assigned to rakdelen
-        rak_instance.check_assigned_objects(palen_dict=palen_dict, kespen_dict=kespen_dict, houtmonsters=houtmonsters)
-
-        # Cache the created Rak instance
-        cache_file.write_bytes(pickle.dumps(rak_instance))
-
-        return rak_instance
-
-    @staticmethod
-    def assign_houtmonsters_to_palen(palen_dict: dict[str, list[Paal]], houtmonsters: list[Houtmonster]):
-        """Plaats houtmonsters onder juiste palen op basis van paal_nummer of codering."""
-
-        processed_houtmonsters: set[Houtmonster] = set()
-        for _, palen in palen_dict.items():
-            for paal in palen:
-                paal.houtmonsters = [
-                    hm
-                    for hm in houtmonsters
-                    if paal.paal_nummer == hm.paal_nummer or paal.paal_nummer == hm.codering.split("/")[2]
-                ]
-                if paal.houtmonsters:
-                    processed_houtmonsters.update(set(paal.houtmonsters))
-
-    def check_assigned_objects(
-        self, palen_dict: dict[str, list[Paal]], kespen_dict: dict[str, list[Kesp]], houtmonsters: list[Houtmonster]
-    ):
-        """Controleer of alle palen, kespen en houtmonsters correct zijn toegewezen aan rakdelen.
-        Indien niet, sla de niet toegewezen objecten op in het rak en log een waarschuwing."""
-
-        # Get assigned objects from rak object
-        assigned_palen = [p for _, p in self.alle_palen]
-        assigned_kespen = [k for _, k in self.alle_kespen]
-        assigned_houtmonsters = [hm for _, hm in self.alle_houtmonsters]
-
-        # Check for unassigned palen
-        unassigned_palen = []
-        for palen in palen_dict.values():
-            unassigned_palen.extend([p for p in palen if not p in assigned_palen])
-
-        # Check for unassigned kespen
-        unassigned_kespen = []
-        for kespen in kespen_dict.values():
-            unassigned_kespen.extend([k for k in kespen if not k in assigned_kespen])
-
-        # Check for unassigned houtmonsters
-        unassigned_houtmonsters = [hm for hm in houtmonsters if hm not in assigned_houtmonsters]
-
-        # Log warnings for unassigned objects
-        if unassigned_palen:
-            logger.warning(
-                f"{len(unassigned_palen)} palen could not be assigned to any rakdeel. Storing them in `unassigned_palen` list in Rak."
-            )
-            self.unassigned_palen = unassigned_palen
-
-        if unassigned_kespen:
-            logger.warning(
-                f"{len(unassigned_kespen)} kespen could not be assigned to any rakdeel. Storing them in `unassigned_kespen` list in Rak."
-            )
-            self.unassigned_kespen = unassigned_kespen
-
-        if unassigned_houtmonsters:
-            logger.warning(
-                f"{len(unassigned_houtmonsters)} houtmonsters could not be assigned to any paal. Storing them in `unassigned_houtmonsters` list in Rak."
-            )
-            self.unassigned_houtmonsters = unassigned_houtmonsters
 
     def _get_rak_df(self) -> pd.DataFrame:
         """Genereer een DataFrame tabel met rak data"""
@@ -591,7 +464,6 @@ class Rak(RakBaseModel):
         rows = [remove_collection_fields(self.model_dump(mode="python"))]
         rows = remove_onverwacht_resultaat_from_table_rows(rows)
         return pd.DataFrame(rows).replace("\n", " ", regex=True)
-
     def _get_rakdeel_df(self) -> pd.DataFrame:
         """Genereer een DataFrame tabel met rakdeel data"""
 
@@ -794,30 +666,3 @@ class Rak(RakBaseModel):
 
         rows = remove_onverwacht_resultaat_from_table_rows(rows)
         return pd.DataFrame(rows).replace("\n", " ", regex=True)
-
-
-if __name__ == "__main__":
-
-    doc = SmartDocument.from_pdf(constants.TEST_PDF_PATH)
-
-    rak = Rak.from_smart_document(doc, use_caching=False)
-
-    for rd in rak.rakdelen:
-        print(rd.rakdeel_id)
-        for p in [p for p in rd.onderbouw.palen if p.gebreken]:
-            print(f"  Paal: {p.paal_nummer}")
-            for gebrek in p.gebreken:
-                print(f"    Gebrek: {gebrek.codering}")
-
-        for kesp in [k for k in rd.onderbouw.kespen if k.gebreken]:
-            print(f"  Kesp: {kesp.kesp_nummer}")
-            for gebrek in kesp.gebreken:
-                print(f"    Gebrek: {gebrek.codering}")
-
-        if rd.bovenbouw.gebreken:
-            print(f"  Metselwerk gebreken:")
-            for gebrek in rd.bovenbouw.gebreken:
-                print(f"    Gebrek: {gebrek.codering}")
-
-        for gebrek in rd.gebreken:
-            print(f"  Rakdeel gebrek: {gebrek.codering}")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Annotated, Any, Self, Type, TypeVar, Union, cast, get_args, get_origin
 
 import pandas as pd
@@ -9,7 +10,7 @@ from pydantic_core.core_schema import ValidationInfo
 
 from tekstherkenning_ark import utils
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.models.gebrek import Gebrek
+from tekstherkenning_ark.models.gebrek import Gebrek, GebrekOmschrijving
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
 from tekstherkenning_ark.models.toestand_onderdeel import ToestandOnderdeel
 
@@ -46,6 +47,7 @@ class RakBaseModel(BaseModel):
 
     # We add all gebrek subtypes here for proper json serialization of gebrek subclasses
     gebreken: list[T_Gebrek] = []
+    gebreksomschrijvingen: list[GebrekOmschrijving] = []
     opmerkingen: str = ""
     toestand_onderdelen: list[ToestandOnderdeel] = []
 
@@ -203,6 +205,23 @@ class RakBaseModel(BaseModel):
                         children.append(item)
 
         return children
+
+    def _walk_hierarchy(self) -> Iterator[RakBaseModel]:
+        """Yield each reachable hierarchy node once, in depth-first order."""
+        visited: set[int] = set()
+        pending: list[RakBaseModel] = [self]
+        while pending:
+            node = pending.pop()
+            if id(node) in visited:
+                continue
+            visited.add(id(node))
+            yield node
+            pending.extend(reversed(node.children))
+
+    def clear_classified_gebreken(self) -> None:
+        """Remove classified defects from this hierarchy while retaining source descriptions."""
+        for node in self._walk_hierarchy():
+            node.gebreken.clear()
 
     def _get_all_with_path(self, obj_type: Type[T], prefix: str = "") -> list[tuple[str, T]]:
         """Helper method to recursively collect gebreken with their identifier paths.

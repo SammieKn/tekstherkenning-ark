@@ -5,11 +5,7 @@ from typing import TypeVar
 import pandas as pd
 from pydantic import Field, computed_field
 
-from tekstherkenning_ark import constants, utils
-from tekstherkenning_ark.document.smart_document import RakdeelSectie
-from tekstherkenning_ark.document.structured_table import StructuredTable
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import (
@@ -240,65 +236,6 @@ class Rakdeel(RakBaseModel):
         if self.toestand_onderdelen:
             self.assign_toestandsbepalingen_to_children()
 
-    @classmethod
-    async def from_smart_doc_section(
-        cls, section: RakdeelSectie, kespen_dict: dict[str, list[Kesp]], palen_dict: dict[str, list[Paal]]
-    ) -> Rakdeel:
-        """Genereer een lijst van Rakdeel modellen vanuit een lijst van RakdeelSectie modellen.
-
-        Args:
-            sections (list[RakdeelSectie]): Lijst van RakdeelSectie modellen.
-
-        Returns:
-            list[Rakdeel]: Lijst van gegenereerde Rakdeel modellen.
-        """
-
-        # Parse constructieomschrijving met LLM
-        # dit is van belang voor paragrafen die aangemaakt worden vanuit de tekeningen (symbolen).
-        omschrijving = ""
-        for paragraaf in section.beschrijving:
-            if len(paragraaf.content.strip()) > 20:
-                omschrijving += paragraaf.content + "\n"
-        rakdeel_omschrijving = await RakdeelOmschrijving.classificeer_omschrijving(omschrijving)
-
-        toestand_onderdelen = ToestandOnderdeel.from_toestandbepaling_table(section.toestand_tabel)
-
-        # Parse gebrekentabel
-        gebreken = await Gebrek.from_doc_tables(section.gebreken_tabel)
-        overige_gebreken = cls.assign_gebreken_to_palen_kespen(gebreken, palen_dict, kespen_dict)
-
-        # Verkrijg palen en kespen voor dit rakdeel
-        palen = cls.get_for_constructie_naam(section.constructie_naam, palen_dict)
-        kespen = cls.get_for_constructie_naam(section.constructie_naam, kespen_dict)
-
-        # stap 3 is de eigenschappen van onderbouw en bovenbouw te koppelen
-        onderbouw = Onderbouw(
-            palen=palen,
-            kespen=kespen,
-            onderloopsheidscherm=Onderloopsheidscherm.from_rakdeel_omschrijving(rakdeel_omschrijving),
-            vloer=Vloer.from_rakdeel_omschrijving(rakdeel_omschrijving),
-            materiaal=rakdeel_omschrijving.materiaal_onderbouw,
-            materiaal_fundering=rakdeel_omschrijving.materiaal_fundering,
-        )
-        bovenbouw = Bovenbouw(
-            materiaal=rakdeel_omschrijving.materiaal_bovenbouw,
-            bovenkant_deksteen_cm_tov_nap=rakdeel_omschrijving.bovenkant_deksteen_cm,
-        )
-
-        rakdeel = Rakdeel(
-            bovenbouw=bovenbouw,
-            lengte_m_omschrijving=rakdeel_omschrijving.lengte_rakdeel,
-            onderbouw=onderbouw,
-            rakdeel_id=section.constructie_naam,
-            bouwjaar=rakdeel_omschrijving.bouwjaar,
-            omschrijving=omschrijving,
-            toestand_onderdelen=toestand_onderdelen,
-        )
-
-        # Add gebreken to rakdeel and subcomponents
-        rakdeel.assign_overige_gebreken_to_children(overige_gebreken)
-
-        return rakdeel
 
     @staticmethod
     def assign_gebreken_to_palen_kespen(

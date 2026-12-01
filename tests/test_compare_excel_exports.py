@@ -391,6 +391,18 @@ def test_qualified_enum_and_enum_value_are_equal(paths: tuple[Path, Path, Path])
         assert workbook[SUMMARY_SHEET_NAME]["D2"].value == 0
 
 
+def test_historical_table_type_is_still_normalized(paths: tuple[Path, Path, Path]) -> None:
+    """Compare old TableType enum names against their values after PDF parser removal."""
+    gt_path, nv_path, output_path = paths
+    _write_workbook(gt_path, {"rakken": [["raknaam", "type"], ["R", "TableType.PALEN"]]})
+    _write_workbook(nv_path, {"rakken": [["raknaam", "type"], ["R", "palen"]]})
+
+    compare_excel_exports(gt_path, nv_path, output_path)
+
+    with closing(load_workbook(output_path)) as workbook:
+        assert workbook[SUMMARY_SHEET_NAME]["D2"].value == 0
+
+
 def test_different_enum_types_do_not_match_shared_member_names(paths: tuple[Path, Path, Path]) -> None:
     """Equal member names or values from different enum classes are not interchangeable."""
     gt_path, nv_path, output_path = paths

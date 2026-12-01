@@ -6,14 +6,11 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).parent.parent.parent
 DATA_DIR = ROOT_DIR / "data"
-DUIKRAPPORTEN_DIR = DATA_DIR / "duikrapporten"
 CACHE_DIR = DATA_DIR / ".cache"
 NOMIC_DIR = DATA_DIR / "nomic"
 
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 NOMIC_DIR.mkdir(parents=True, exist_ok=True)
-
-TEST_PDF_PATH = DUIKRAPPORTEN_DIR / "HEG0201_Houtmonstername&VisueleInspectie_V1.1_20220504.pdf"
 
 # Class names are strings to keep constants independent from model imports.
 NOMIC_CSV_FILES = {
@@ -21,7 +18,7 @@ NOMIC_CSV_FILES = {
     "Rakdeel": "constructieomschrijvingen.csv",
     "Paal": "palen.csv",
     "Kesp": "kespen.csv",
-    "Gebrek": "gebrekomschrijvingen.csv",
+    "GebrekOmschrijving": "gebrekomschrijvingen.csv",
     "ToestandOnderdeel": "toestandsbepalingen.csv",
     "Houtmonster": "houtmonsters.csv",
     "Boorweerstandsmeting": "boorweerstandsmetingen.csv",

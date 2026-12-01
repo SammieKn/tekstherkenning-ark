@@ -1,19 +1,4 @@
-"""
-We willen de volgende "integratietesten" uitvoeren voor de Rak klasse:
-
-- gegeven goed geparste SmartDocument een rak object zonder OnverwachtResultaat
-- gegeven geparste SmartDocument met enkele gebreken een rak object met OnverwachtResultaat in veld X
-- gegeven een onvolledig SmartDocument (ontbreken van tabellen en of teksten) een rak object met OnverwachtResultaat in veld Y
-
-TODO:
- - gegeven kzg0202 hoeveel OnverwachtResultaat in totaal willen/verwachten we echt?
-
-Uitgangspunten:
-We testen NIET het LLM classificatieproces zelf.
-We halen de smart doc en LLM resultaten uit de fixtures,
-zodat we de testdata kunnen controleren en aanpassen indien nodig.
-
-"""
+"""Tests for Nomic loading, Rak exports, and serialization."""
 
 import csv
 import json
@@ -25,7 +10,7 @@ from polyfactory.factories.pydantic_factory import ModelFactory
 
 from tekstherkenning_ark.enums import MateriaalBovenbouw, MateriaalOnderbouw, NietBeschikbaar
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
-from tekstherkenning_ark.models.gebrek import Gebrek
+from tekstherkenning_ark.models.gebrek import Gebrek, Scheur
 from tekstherkenning_ark.models.houtmonster import Houtmonster
 from tekstherkenning_ark.models.rak import Rak
 
@@ -338,10 +323,17 @@ def _create_nomic_csv_fixture(
         )
 
 
-def test_from_nomic_csvs_builds_rak_hierarchy_and_generic_defects(tmp_path: Path):
-    """Load nested data while leaving unavailable attributes unset and defects generic."""
+def test_from_nomic_csvs_builds_rak_hierarchy_and_source_descriptions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Load source descriptions without invoking classification."""
     _create_nomic_csv_fixture(tmp_path, include_houtmonsters=True)
     _create_boorweerstandsmetingen_csv_fixture(tmp_path)
+    monkeypatch.setattr(
+        Gebrek,
+        "classify_gebrek",
+        lambda *_args: pytest.fail("Nomic loading must not invoke the classifier"),
+    )
 
     rak = Rak.from_nomic_csvs(tmp_path)
     rakdeel = rak.rakdelen[0]
@@ -359,13 +351,13 @@ def test_from_nomic_csvs_builds_rak_hierarchy_and_generic_defects(tmp_path: Path
     assert rakdeel.bron == "rakdelenbron"
     assert rakdeel.onderbouw.palen[0].paal_nummer == "P1.1"
     assert rakdeel.onderbouw.palen[0].bron_rij == "P1.1 | 200 | 210"
-    paal_gebrek = rakdeel.onderbouw.palen[0].gebreken[0]
+    paal_gebrek = rakdeel.onderbouw.palen[0].gebreksomschrijvingen[0]
     assert paal_gebrek.codering == "TESTRAK/P1.1/GB"
-    assert paal_gebrek.nomic_gebrek_type == "Aantasting"
+    assert paal_gebrek.gebrek_type == "Aantasting"
     assert paal_gebrek.citaat == "Een paalcitaat."
     assert rakdeel.onderbouw.kespen[0].kesp_nummer == "K1"
-    assert rakdeel.bovenbouw.gebreken[0].__class__ is Gebrek
-    assert rakdeel.bovenbouw.gebreken[0].nomic_gebrek_type == "ScheurMetselwerk"
+    assert rakdeel.bovenbouw.gebreksomschrijvingen[0].gebrek_type == "ScheurMetselwerk"
+    assert not rak.alle_gebreken
     assert rakdeel.bovenbouw.materiaal is NietBeschikbaar.LEEG
     assert rakdeel.bovenbouw.bovenkant_deksteen_cm_tov_nap is None
     assert rakdeel.onderbouw.materiaal is NietBeschikbaar.LEEG
@@ -380,9 +372,9 @@ def test_from_nomic_csvs_builds_rak_hierarchy_and_generic_defects(tmp_path: Path
     assert rakdeel.onderbouw.onderloopsheidscherm is None
     assert rak.unassigned_houtmonsters == []
 
-    gebreken_df = rak._get_gebreken_df()
-    assert gebreken_df.loc[gebreken_df["codering"] == "GB1", "citaat"].item() == "Een broncitaat."
-    assert gebreken_df.loc[gebreken_df["codering"] == "GB1", "nomic_gebrek_type"].item() == "ScheurMetselwerk"
+    restored = Rak.model_validate_json(rak.model_dump_json())
+    assert restored.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].citaat == "Een broncitaat."
+    assert restored.rakdelen[0].onderbouw.palen[0].gebreksomschrijvingen[0].codering == "TESTRAK/P1.1/GB"
     toestanden_df = rak._get_toestandsbepalingen_df()
     assert toestanden_df.loc[0, "bron"] == "toestandbron"
 
@@ -394,7 +386,7 @@ def test_from_nomic_csvs_builds_rak_hierarchy_and_generic_defects(tmp_path: Path
         exported_onderbouw = pd.read_excel(workbook, sheet_name="Onderbouw")
         exported_palen = pd.read_excel(workbook, sheet_name="Palen")
         exported_kespen = pd.read_excel(workbook, sheet_name="Kespen")
-        exported_defects = pd.read_excel(workbook, sheet_name="Gebreken_Gebrek")
+        assert "Gebreken_Gebrek" not in workbook.sheet_names
         exported_conditions = pd.read_excel(workbook, sheet_name="Onderdeel_Aantasting")
         exported_houtmonsters = pd.read_excel(workbook, sheet_name="Houtmonsters")
         exported_boorweerstandsmetingen = pd.read_excel(workbook, sheet_name="Boorweerstandsmetingen")
@@ -404,10 +396,80 @@ def test_from_nomic_csvs_builds_rak_hierarchy_and_generic_defects(tmp_path: Path
     assert "materiaal" in exported_onderbouw.columns
     assert exported_palen.loc[0, "bron_rij"] == "P1.1 | 200 | 210"
     assert exported_kespen.loc[0, "bron_rij"] == "K1 | 20 | 25"
-    assert exported_defects.loc[0, "citaat"] == "Een broncitaat."
     assert exported_conditions["bron"].tolist() == ["toestandbron", "toestandbron"]
     assert exported_houtmonsters.loc[0, "bron"] == "houtmonstersbron"
     assert exported_boorweerstandsmetingen.loc[0, "extractie_id"] == "BM-001"
+
+
+def test_from_nomic_csvs_keeps_unmatched_descriptions(tmp_path: Path) -> None:
+    """Keep unknown rakdelen, components and paths on their nearest known owner."""
+    _create_nomic_csv_fixture(tmp_path)
+    csv_path = tmp_path / "gebrekomschrijvingen.csv"
+    frame = pd.read_csv(csv_path, keep_default_na=False)
+    additions = [
+        {"rakdeel_id": "Onbekend", "model_pad": "bovenbouw", "codering": "X", "omschrijving": "Onbekend rakdeel"},
+        {
+            "rakdeel_id": "Constructie A",
+            "model_pad": "onderbouw/palen",
+            "codering": "TESTRAK/P9.9/GB",
+            "omschrijving": "Onbekende paal",
+        },
+        {
+            "rakdeel_id": "Constructie A",
+            "model_pad": "ander/onderdeel",
+            "codering": "Y",
+            "omschrijving": "Onbekend pad",
+        },
+    ]
+    pd.concat([frame, pd.DataFrame(additions)], ignore_index=True).fillna("").to_csv(csv_path, index=False)
+
+    rak = Rak.from_nomic_csvs(tmp_path)
+
+    assert [source.omschrijving for source in rak.gebreksomschrijvingen] == ["Onbekend rakdeel"]
+    assert [source.omschrijving for source in rak.rakdelen[0].gebreksomschrijvingen] == [
+        "Onbekende paal",
+        "Onbekend pad",
+    ]
+
+
+def test_nomic_cli_loads_and_classifies_before_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Export classified Nomic rows without making external LLM requests."""
+    from tekstherkenning_ark.cli import process_nomic_directory
+
+    csv_dir = tmp_path / "csv"
+    csv_dir.mkdir()
+    _create_nomic_csv_fixture(csv_dir)
+
+    async def classify(defect: Gebrek) -> list[Gebrek]:
+        return [Scheur(**defect.model_dump())]
+
+    monkeypatch.setattr(Gebrek, "classify_gebrek", classify)
+    output_path = process_nomic_directory(csv_dir, tmp_path / "exports")
+    restored = Rak.model_validate_json(output_path.read_text(encoding="utf-8"))
+
+    assert output_path.name.startswith("TESTRAK_")
+    assert len(restored.alle_gebreken) == 2
+    assert restored.rakdelen[0].bovenbouw.gebreken[0].codering == "GB1"
+    assert restored.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].citaat == "Een broncitaat."
+
+
+def test_nomic_cli_does_not_export_on_classification_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A classification failure must not create an apparently successful JSON export."""
+    from tekstherkenning_ark.cli import process_nomic_directory
+
+    csv_dir = tmp_path / "csv"
+    csv_dir.mkdir()
+    _create_nomic_csv_fixture(csv_dir)
+
+    async def fail_classification(defect: Gebrek) -> list[Gebrek]:
+        raise RuntimeError("Classification failed")
+
+    monkeypatch.setattr(Gebrek, "classify_gebrek", fail_classification)
+    with pytest.raises(RuntimeError, match="Classification failed"):
+        process_nomic_directory(csv_dir, tmp_path / "exports")
+    assert not (tmp_path / "exports").exists()
 
 
 def test_to_excel_exports_enum_values(tmp_path: Path) -> None:
@@ -536,57 +598,17 @@ def test_from_nomic_csvs_requires_non_optional_csv_files(tmp_path: Path):
         Rak.from_nomic_csvs(tmp_path)
 
 
-def test_kzg0202(kzg0202_rak: Rak):
-    """Test that the fixture loads a Rak instance from the test cache correctly."""
-    assert isinstance(kzg0202_rak, Rak)
-    assert len(kzg0202_rak.rakdelen) == 10, f"Expected 10 rakdelen, got {len(kzg0202_rak.rakdelen)}"
 
 
-def test_kzg0202_nul_onverwacht(kzg0202_rak: Rak):
-    """Test that the Rak instance from the test cache has the expected gebreken."""
-    resultaten = kzg0202_rak.rakdelen[0].alle_onverwachte_resultaten
-    aantal_overwacht_tot = len(resultaten)
-    assert aantal_overwacht_tot == 0, f"Expected 0 onverwachte resultaten, got {aantal_overwacht_tot}"
 
 
-def test_kzg0202_gebreken(kzg0202_rak: Rak):
-    """Test that the Rak instance from the test cache has the expected gebreken."""
-    aantal_gebreken_tot = len(kzg0202_rak.alle_gebreken)
-    assert aantal_gebreken_tot == 79, f"Expected 79 gebreken, got {aantal_gebreken_tot}"
     # header gebrekcodering constructie B tabel meegneomen als onbekend gebrek
 
 
-def test_kzg0202_raknaam(kzg0202_rak: Rak):
-    """Test that the Rak instance from the test cache has the expected raknaam."""
-    raknaam = kzg0202_rak.raknaam
-    assert raknaam == "KZG0202", f"Expected raknaam 'KZG0202', got '{raknaam}'"
 
 
-def test_kzg0202_aantallen(kzg0202_rak: Rak):
-    """Test that the Rak instance from the test cache has the expected aantallen."""
-    rak = kzg0202_rak
-    assert len(rak.alle_palen) == 139, f"Expected 139 palen, got {len(rak.alle_palen)}"
-    assert len(rak.alle_houtmonsters) == 52, f"Expected 52 houtmonstersn, got {len(rak.alle_houtmonsters)}"
-    assert (
-        len(rak.alle_kespen) == 97
-    ), f"Expected 97 kespen, got {len(rak.alle_kespen)}"  # Kesp8,  80 and 84 missing maybe
 
 
-def test_kzg0202_kesp_breedtes(kzg0202_rak: Rak):
-    """
-    test kesp breedtes
-    """
-    all_hoogtes = []
-    all_non_numeric = []
-    for _, kesp in kzg0202_rak.alle_kespen:
-        if isinstance(kesp.hoogte_cm, int):
-            all_hoogtes.append(kesp.hoogte_cm)
-        else:
-            all_non_numeric.append(kesp.hoogte_cm)
-    assert (
-        len(all_non_numeric) == 1
-    ), f"Expected 1 non-numeric kesp hoogte, got {len(all_non_numeric)}: {all_non_numeric}"
-    assert sum(all_hoogtes) == 1549, f"Expected total height of 1550 cm, got {sum(all_hoogtes)}"
     # expected = 1549 + 1"NM" (total len 97, numerical len 96)
 
 

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from collections.abc import Iterator
 from pathlib import Path
 
 import pandas as pd
@@ -36,32 +35,13 @@ from tekstherkenning_ark.export_utils import (
     remove_unsafe_values_for_excel,
 )
 from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
+from tekstherkenning_ark.llm.nomic_classification import classify_nomic_defects
 from tekstherkenning_ark.logger import get_logger
-from tekstherkenning_ark.models.gebrek import Gebrek
 from tekstherkenning_ark.models.rak import Rak
-from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 from tekstherkenning_ark.models.rakdeel import Rakdeel
 from tekstherkenning_ark.models.vloer import Vloer
 
 logger = get_logger(__name__)
-
-
-def _walk_models(model: RakBaseModel) -> Iterator[RakBaseModel]:
-    """Yield a model and all nested RakBaseModel children.
-
-    Parameters
-    ----------
-    model : RakBaseModel
-        Root model to traverse.
-
-    Yields
-    ------
-    RakBaseModel
-        The root and each nested model.
-    """
-    yield model
-    for child in model.children:
-        yield from _walk_models(child)
 
 
 def _is_empty(value: object) -> bool:
@@ -128,27 +108,6 @@ async def _expand_rakdeel(rakdeel: Rakdeel) -> None:
     _apply_description(rakdeel, description)
 
 
-async def _classify_generic_defects(rak: Rak) -> None:
-    """Replace generic defects throughout the Rak hierarchy with classified results.
-
-    Parameters
-    ----------
-    rak : Rak
-        Rak whose generic defects should be classified.
-    """
-    owners = list(_walk_models(rak))
-    generic_defects = [(owner, gebrek) for owner in owners for gebrek in owner.gebreken if type(gebrek) is Gebrek]
-    if not generic_defects:
-        return
-
-    classified = await asyncio.gather(*(Gebrek.classify_gebrek(gebrek) for _, gebrek in generic_defects))
-    replacements = {id(gebrek): result for (_, gebrek), result in zip(generic_defects, classified)}
-    for owner in owners:
-        owner.gebreken = [
-            replacement for gebrek in owner.gebreken for replacement in replacements.get(id(gebrek), [gebrek])
-        ]
-
-
 async def process_rak(rak: Rak) -> None:
     """Enrich Rakdelen from descriptions and classify generic defects.
 
@@ -157,8 +116,11 @@ async def process_rak(rak: Rak) -> None:
     rak : Rak
         Rak loaded from Nomic CSV files.
     """
+    owners = list(rak._walk_hierarchy())
+    if any(owner.gebreksomschrijvingen for owner in owners) and any(owner.gebreken for owner in owners):
+        raise ValueError("Classified defects already exist; clear them before classifying descriptions again.")
     await asyncio.gather(*(_expand_rakdeel(rakdeel) for rakdeel in rak.rakdelen))
-    await _classify_generic_defects(rak)
+    await classify_nomic_defects(rak)
 
 
 def _resolve_paths(rak_code: str | None, csv_dir: Path | None, output_dir: Path | None) -> tuple[Path, Path | None]:
@@ -232,7 +194,7 @@ def _get_rak_dataframes(rak: Rak) -> dict[str, pd.DataFrame]:
     Returns
     -------
     dict[str, pandas.DataFrame]
-        Table dataframes using the same tables as the PDF-to-Excel export.
+        Table dataframes for the Nomic Excel export.
     """
     dataframes = {
         RAK_TABLE_NAME: rak._get_rak_df(),

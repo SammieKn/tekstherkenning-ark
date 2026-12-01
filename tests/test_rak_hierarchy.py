@@ -7,8 +7,34 @@ from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.vloer import Vloer
 from tekstherkenning_ark.models.paal import Paal
 from tekstherkenning_ark.models.kesp import Kesp
+from tekstherkenning_ark.models.gebrek import GebrekOmschrijving
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
 from tekstherkenning_ark.enums import MateriaalVloer, AansluitingStatus, SchoorStand
+
+
+def test_clear_classified_gebreken_preserves_source_descriptions_and_clears_unassigned(
+    mock_rak_with_gebreken: Rak,
+) -> None:
+    """Clear nested and unassigned defects without removing their source rows."""
+    rak = mock_rak_with_gebreken
+    unassigned = rak.rakdelen[0].onderbouw.palen[0].model_copy(deep=True)
+    rak.unassigned_palen.append(unassigned)
+    source = GebrekOmschrijving(
+        rakdeel_id="Constructie A",
+        model_pad="onderbouw/palen",
+        codering="GP1",
+        omschrijving="Oorspronkelijke omschrijving",
+        figuurnummer="1",
+    )
+    unassigned.gebreksomschrijvingen.append(source)
+    assert unassigned.gebreken
+    assert rak.alle_gebreken
+
+    rak.clear_classified_gebreken()
+
+    assert not rak.alle_gebreken
+    assert not unassigned.gebreken
+    assert unassigned.gebreksomschrijvingen == [source]
 
 
 def test_rak_children(mock_rak_with_gebreken: Rak):
