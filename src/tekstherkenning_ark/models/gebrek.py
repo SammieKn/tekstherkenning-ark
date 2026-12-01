@@ -1,33 +1,46 @@
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterator
-from typing import Literal
+from typing import Literal, TypeAlias, Union
 
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic.json_schema import SkipJsonSchema
 
+from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.llm.gebrek_classificatie import (
-    BuikInWandLLM,
-    GebrekTypeDetectieLLM,
-    GrondVoerendGatLLM,
-    LokaalVerdwenenMetselwerkLLM,
-    ScheefstandLLM,
-    ScheurHoutLLM,
-    ScheurLLM,
-    ScheurMetselwerkLLM,
-)
-from tekstherkenning_ark.logger import get_logger
-from tekstherkenning_ark.utils import (
-    contains_kesp_id,
-    contains_paal_id,
-    get_kesp_id,
-    get_paal_id,
-    is_algemeen_gebrek,
-)
+from tekstherkenning_ark.llm.llmclassifier import LLMClassifier
+from tekstherkenning_ark.utils import get_kesp_id, get_paal_id
 
-logger = get_logger(__name__)
+
+def _literal_tag_schema(schema: dict[str, object]) -> None:
+    """Express a Pydantic Literal tag as a supported JSON Schema enum."""
+    value = schema.pop("const")
+    schema.pop("default", None)
+    schema["enum"] = [value]
+
+
+def _remove_schema_defaults(schema: dict[str, object]) -> None:
+    """Remove Pydantic defaults from the strict schema sent to Azure."""
+
+    def visit(value: object) -> None:
+        if isinstance(value, dict):
+            value.pop("default", None)
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+
+    visit(schema)
+
+
+def _measurement_description(description: str) -> str:
+    """Include the meanings of supported missing-value markers in extraction guidance."""
+    return (
+        f"{description} Gebruik '' als de waarde niet vermeld is, 'NVT' als deze niet van toepassing is, "
+        "en 'NM' als deze niet meetbaar is."
+    )
 
 
 def _nomic_gebrek_rows(frame: pd.DataFrame) -> Iterator[tuple[tuple[str, str, str], dict]]:
@@ -126,181 +139,50 @@ class GebrekOmschrijving(BaseModel):
 
 
 class Gebrek(BaseModel):
-    """Model voor een gebrek.
+    """Compatibility model for an unclassified defect handled by the legacy classifier.
 
-    Attributes
-    ----------
-    codering : str
-        Codering van het gebrek.
-    omschrijving : str
-        Omschrijving van het gebrek.
-    figuurnummer : str | NietBeschikbaar
-        Figuurnummer behorend bij het gebrek.
-
-    Properties (berekend)
-    ---------------------
-    gebrek_type : str
-        Het type gebrek (klassenaam van het gebrek).
+    New classification results use one of the independently defined typed models below.
     """
 
     model_config = ConfigDict(extra="allow")
 
-    codering: str
-    omschrijving: str
-    figuurnummer: str | NietBeschikbaar
+    type: Literal["niet_geclassificeerd"] = Field(
+        default="niet_geclassificeerd",
+        description="Compatibility tag for an unclassified legacy defect.",
+    )
+    codering: str = Field(description="Codering van het gebrek.")
+    omschrijving: str = Field(description="Oorspronkelijke omschrijving van het gebrek.")
+    figuurnummer: str | NietBeschikbaar = Field(description="Figuurnummer behorend bij het gebrek.")
 
     @computed_field
     @property
     def gebrek_type(self) -> str:
         return self.__class__.__name__
 
-    @staticmethod
-    async def classify_gebrek(gebrek: Gebrek) -> list[Gebrek]:
-        """Classificeer een Gebrek instantie naar een of meer specifieke subtypes.
-
-        Delegeert naar `classify_paal_kesp_gebrek` voor paal- en kespcoderingen,
-        en naar `classify_algemeen_gebrek` voor algemene gebreken.
-
-        Parameters
-        ----------
-        gebrek : Gebrek
-            Een Gebrek instantie.
-
-        Returns
-        -------
-        list[Gebrek]
-            Een lijst van specifieke subtypes van Gebrek met geëxtraheerde
-            attributen. Bevat het originele gebrek als geen type herkend is.
-        """
-        if contains_paal_id(gebrek.codering) or contains_kesp_id(gebrek.codering):
-            return await Gebrek.classify_paal_kesp_gebrek(gebrek)
-        return await Gebrek.classify_algemeen_gebrek(gebrek)
+    def _values_for_classification(self) -> dict[str, object]:
+        """Return only the source provenance fields copied to classified defects."""
+        return {
+            "codering": self.codering,
+            "omschrijving": self.omschrijving,
+            "figuurnummer": self.figuurnummer,
+        }
 
     @staticmethod
-    async def classify_paal_kesp_gebrek(gebrek: Gebrek) -> list[Gebrek]:
-        """Classificeer een gebrek met een paal- of kespcodering.
-
-        Wanneer de omschrijving een scheur bevat, wordt het gebrek geclassificeerd
-        als ScheurHout via een LLM. Anders wordt het originele gebrek teruggegeven.
-
-        Parameters
-        ----------
-        gebrek : Gebrek
-            Een Gebrek instantie met een paal- of kespcodering.
-
-        Returns
-        -------
-        list[Gebrek]
-            Een lijst met één ScheurHout instantie, of het originele gebrek
-            als er geen scheur in de omschrijving staat.
-        """
-        if "scheur" not in gebrek.omschrijving.lower():
-            return [gebrek]
-
-        llm_result = await ScheurHoutLLM.classificeer_omschrijving(gebrek.omschrijving)
-        return [ScheurHout(**gebrek.model_dump(), **llm_result.model_dump())]
-
-    @staticmethod
-    async def classify_algemeen_gebrek(gebrek: Gebrek) -> list[Gebrek]:
-        """Classificeer een algemeen gebrek naar een of meer specifieke subtypes.
-
-        Gebruikt een LLM om te bepalen welk(e) type(n) gebrek(en) aanwezig zijn
-        in de omschrijving. Wanneer meerdere types gedetecteerd worden, wordt voor
-        elk type een apart subtype-object aangemaakt. LLM classificaties worden
-        parallel uitgevoerd.
-
-        Parameters
-        ----------
-        gebrek : Gebrek
-            Een Gebrek instantie.
-
-        Returns
-        -------
-        list[Gebrek]
-            Een lijst van specifieke subtypes van Gebrek met geëxtraheerde
-            attributen. Bevat het originele gebrek als geen type herkend is.
-        """
-        omschrijving = gebrek.omschrijving.lower()
-
-        type_detectie = await GebrekTypeDetectieLLM.classificeer_omschrijving(gebrek.omschrijving)
-
-        llm_taken = []
-
-        if type_detectie.is_scheur:
-            if "metselwerk" in omschrijving:
-                llm_taken.append(ScheurMetselwerkLLM.classificeer_omschrijving(gebrek.omschrijving))
-            else:
-                llm_taken.append(ScheurLLM.classificeer_omschrijving(gebrek.omschrijving))
-
-        if type_detectie.is_grondvoerend_gat and is_algemeen_gebrek(gebrek.codering):
-            llm_taken.append(GrondVoerendGatLLM.classificeer_omschrijving(gebrek.omschrijving))
-
-        if type_detectie.is_verdwenen_metselwerk and is_algemeen_gebrek(gebrek.codering):
-            llm_taken.append(LokaalVerdwenenMetselwerkLLM.classificeer_omschrijving(gebrek.omschrijving))
-
-        if type_detectie.is_buik_in_wand and is_algemeen_gebrek(gebrek.codering):
-            llm_taken.append(BuikInWandLLM.classificeer_omschrijving(gebrek.omschrijving))
-
-        if type_detectie.is_scheefstand and is_algemeen_gebrek(gebrek.codering):
-            llm_taken.append(ScheefstandLLM.classificeer_omschrijving(gebrek.omschrijving))
-
-        heeft_onderloopsheidscherm = type_detectie.is_onderloopsheidscherm and is_algemeen_gebrek(gebrek.codering)
-
-        if not llm_taken and not heeft_onderloopsheidscherm:
-            return [gebrek]
-
-        llm_resultaten = list(await asyncio.gather(*llm_taken))
-
-        geclassificeerde_gebreken = Gebrek._llm_resultaten_naar_gebreken(gebrek, llm_resultaten)
-
-        if heeft_onderloopsheidscherm:
-            geclassificeerde_gebreken.append(OnderloopsheidschermBeschadigd(**gebrek.model_dump()))
-
-        return geclassificeerde_gebreken
-
-    @staticmethod
-    def _llm_resultaten_naar_gebreken(
-        gebrek: Gebrek,
-        llm_resultaten: list,
-    ) -> list[Gebrek]:
-        """Zet LLM classificatieresultaten om naar de correcte Gebrek subtype instanties.
-
-        Parameters
-        ----------
-        gebrek : Gebrek
-            Het originele gebrek waaruit de basisattributen worden overgenomen.
-        llm_resultaten : list
-            Lijst van LLM classificatieresultaten.
-
-        Returns
-        -------
-        list[Gebrek]
-            Een lijst van Gebrek subtype instanties.
-        """
-        geclassificeerde_gebreken: list[Gebrek] = []
-
-        for llm_result in llm_resultaten:
-            if isinstance(llm_result, ScheurHoutLLM):
-                geclassificeerde_gebreken.append(ScheurHout(**gebrek.model_dump(), **llm_result.model_dump()))
-            elif isinstance(llm_result, ScheurMetselwerkLLM):
-                geclassificeerde_gebreken.append(ScheurMetselwerk(**gebrek.model_dump(), **llm_result.model_dump()))
-            elif isinstance(llm_result, ScheurLLM):
-                geclassificeerde_gebreken.append(Scheur(**gebrek.model_dump(), **llm_result.model_dump()))
-            elif isinstance(llm_result, GrondVoerendGatLLM):
-                geclassificeerde_gebreken.append(GrondVoerendGat(**gebrek.model_dump(), **llm_result.model_dump()))
-            elif isinstance(llm_result, LokaalVerdwenenMetselwerkLLM):
-                geclassificeerde_gebreken.append(
-                    LokaalVerdwenenMetselwerk(**gebrek.model_dump(), **llm_result.model_dump())
-                )
-            elif isinstance(llm_result, BuikInWandLLM):
-                geclassificeerde_gebreken.append(BuikInWand(**gebrek.model_dump(), **llm_result.model_dump()))
-            elif isinstance(llm_result, ScheefstandLLM):
-                geclassificeerde_gebreken.append(Scheefstand(**gebrek.model_dump(), **llm_result.model_dump()))
-
-        return geclassificeerde_gebreken
+    async def classify_gebrek(gebrek: Gebrek) -> list[GebrekModel]:
+        """Classify a source description into one or more typed defects."""
+        prompt_path = constants.DATA_DIR / "prompts" / "gebrek_classificatie.md"
+        collection = await LLMClassifier.classificeer_model(
+            GebrekCollection,
+            prompt_path.read_text(encoding="utf-8"),
+            gebrek.omschrijving,
+        )
+        provenance = gebrek._values_for_classification()
+        if not collection.gebreken:
+            return [OnbekendGebrek(**provenance, reden="Geen gebrektype uit het uitvoerschema herkend.")]
+        return [item.model_copy(update=provenance) for item in collection.gebreken]
 
 
-class Scheur(Gebrek):
+class Scheur(BaseModel):
     """Model voor een scheur.
 
     Attributes
@@ -316,12 +198,38 @@ class Scheur(Gebrek):
         van de gebrekentabel, vaak als 'SW'.
     """
 
-    afstand_van_startrak_m: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    lengte_cm: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    scheurwijdte_mm: float | NietBeschikbaar = NietBeschikbaar.LEEG
+    model_config = ConfigDict(extra="ignore", json_schema_extra=_remove_schema_defaults)
+
+    type: Literal["scheur"] = Field(
+        default="scheur",
+        description="Type tag voor een algemene scheur.",
+        json_schema_extra=_literal_tag_schema,
+    )
+    codering: SkipJsonSchema[str] = Field(default="", description="Broncodering van het gebrek.")
+    omschrijving: SkipJsonSchema[str] = Field(default="", description="Oorspronkelijke bronomschrijving.")
+    figuurnummer: SkipJsonSchema[str | NietBeschikbaar] = Field(default="", description="Figuurnummer uit de bron.")
+    afstand_van_startrak_m: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description(
+            "Afstand vanaf het startrak in meters; zoek naar 'vanaf start rak' of 'vanaf startrak'."
+        ),
+    )
+    lengte_cm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Lengte van de scheur in centimeters."),
+    )
+    scheurwijdte_mm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Maximale scheurwijdte in millimeters, vaak aangeduid als SW."),
+    )
+
+    @computed_field
+    @property
+    def gebrek_type(self) -> str:
+        return self.__class__.__name__
 
 
-class ScheurMetselwerk(Scheur):
+class ScheurMetselwerk(BaseModel):
     """Model voor een scheur in metselwerk.
 
     Attributes
@@ -336,13 +244,56 @@ class ScheurMetselwerk(Scheur):
         Oriëntatie van de scheur.
     """
 
-    afstand_van_waterlijn_cm: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    afstand_van_deksloof_cm: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    is_inprikbaar: bool | NietBeschikbaar = NietBeschikbaar.LEEG
-    orientatie: Literal["verticaal", "horizontaal", "diagonaal"] | NietBeschikbaar = NietBeschikbaar.LEEG
+    model_config = ConfigDict(extra="ignore", json_schema_extra=_remove_schema_defaults)
+
+    type: Literal["scheur_metselwerk"] = Field(
+        default="scheur_metselwerk",
+        description="Type tag voor een scheur in metselwerk.",
+        json_schema_extra=_literal_tag_schema,
+    )
+    codering: SkipJsonSchema[str] = Field(default="", description="Broncodering van het gebrek.")
+    omschrijving: SkipJsonSchema[str] = Field(default="", description="Oorspronkelijke bronomschrijving.")
+    figuurnummer: SkipJsonSchema[str | NietBeschikbaar] = Field(default="", description="Figuurnummer uit de bron.")
+    afstand_van_startrak_m: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description(
+            "Afstand vanaf het startrak in meters; zoek naar 'vanaf start rak' of 'vanaf startrak'."
+        ),
+    )
+    lengte_cm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Lengte van de scheur in cm."),
+    )
+    scheurwijdte_mm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Maximale scheurwijdte in millimeters, vaak aangeduid als SW."),
+    )
+    afstand_van_waterlijn_cm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description(
+            "Afstand van de waterlijn in centimeters; zoek naar 'waterlijn' of 'WL'."
+        ),
+    )
+    afstand_van_deksloof_cm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Afstand van de deksloof in centimeters; zoek naar 'deksloof'."),
+    )
+    is_inprikbaar: bool | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Of de scheur inprikbaar is; zoek naar 'inprikbaar'."),
+    )
+    orientatie: Literal["verticaal", "horizontaal", "diagonaal"] | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Oriëntatie van de scheur: verticaal, horizontaal of diagonaal."),
+    )
+
+    @computed_field
+    @property
+    def gebrek_type(self) -> str:
+        return self.__class__.__name__
 
 
-class ScheurHout(Scheur):
+class ScheurHout(BaseModel):
     """Model voor een scheur in hout.
 
     Attributes
@@ -353,11 +304,46 @@ class ScheurHout(Scheur):
         Oriëntatie van de scheur.
     """
 
-    diepte_cm: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    orientatie: Literal["verticaal", "horizontaal"] | NietBeschikbaar = NietBeschikbaar.LEEG
+    model_config = ConfigDict(extra="ignore", json_schema_extra=_remove_schema_defaults)
+
+    type: Literal["scheur_hout"] = Field(
+        default="scheur_hout",
+        description="Type tag voor een scheur in hout.",
+        json_schema_extra=_literal_tag_schema,
+    )
+    codering: SkipJsonSchema[str] = Field(default="", description="Broncodering van het gebrek.")
+    omschrijving: SkipJsonSchema[str] = Field(default="", description="Oorspronkelijke bronomschrijving.")
+    figuurnummer: SkipJsonSchema[str | NietBeschikbaar] = Field(default="", description="Figuurnummer uit de bron.")
+    afstand_van_startrak_m: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description(
+            "Afstand vanaf het startrak in meters; zoek naar 'vanaf start rak' of 'vanaf startrak'."
+        ),
+    )
+    lengte_cm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Lengte van de scheur in cm."),
+    )
+    scheurwijdte_mm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Maximale scheurwijdte in millimeters, vaak aangeduid als SW."),
+    )
+    diepte_cm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Diepte van de scheur in hout in centimeters."),
+    )
+    orientatie: Literal["verticaal", "horizontaal"] | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Oriëntatie van de scheur: verticaal of horizontaal."),
+    )
+
+    @computed_field
+    @property
+    def gebrek_type(self) -> str:
+        return self.__class__.__name__
 
 
-class GrondVoerendGat(Gebrek):
+class GrondVoerendGat(BaseModel):
     """Model voor een grondvoerend gat achter het metselwerk.
 
     Attributes
@@ -372,13 +358,48 @@ class GrondVoerendGat(Gebrek):
         Diepte van het gat in centimeters.
     """
 
-    afstand_van_startrak_m: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    breedte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
-    hoogte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
-    diepte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
+    model_config = ConfigDict(extra="ignore", json_schema_extra=_remove_schema_defaults)
+
+    type: Literal["grondvoerend_gat"] = Field(
+        default="grondvoerend_gat",
+        description="Type tag voor een grondvoerend gat achter het metselwerk.",
+        json_schema_extra=_literal_tag_schema,
+    )
+    codering: SkipJsonSchema[str] = Field(default="", description="Broncodering van het gebrek.")
+    omschrijving: SkipJsonSchema[str] = Field(default="", description="Oorspronkelijke bronomschrijving.")
+    figuurnummer: SkipJsonSchema[str | NietBeschikbaar] = Field(default="", description="Figuurnummer uit de bron.")
+    afstand_van_startrak_m: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description(
+            "Afstand vanaf het startrak in meters; zoek naar 'vanaf start rak' of 'meter'."
+        ),
+    )
+    breedte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description(
+            "Breedte van het gat in centimeters; zoek naar 'breedte', 'b' of 'b x h x d'."
+        ),
+    )
+    hoogte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description(
+            "Hoogte van het gat in centimeters; zoek naar 'hoogte', 'h' of 'b x h x d'."
+        ),
+    )
+    diepte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description(
+            "Diepte van het gat in centimeters; zoek naar 'diepte', 'd' of 'b x h x d'."
+        ),
+    )
+
+    @computed_field
+    @property
+    def gebrek_type(self) -> str:
+        return self.__class__.__name__
 
 
-class BuikInWand(Gebrek):
+class BuikInWand(BaseModel):
     """Model voor een buik in wand.
 
     Attributes
@@ -402,10 +423,32 @@ class BuikInWand(Gebrek):
         Lengte van de buik in meters. Wordt afgeleid als niet direct beschikbaar.
     """
 
-    start_buik_van_startrak_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    eind_buik_van_startrak_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    lengte_buik_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    uitbuiking_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
+    model_config = ConfigDict(extra="ignore", json_schema_extra=_remove_schema_defaults)
+
+    type: Literal["buik_in_wand"] = Field(
+        default="buik_in_wand",
+        description="Type tag voor een buik in de wand.",
+        json_schema_extra=_literal_tag_schema,
+    )
+    codering: SkipJsonSchema[str] = Field(default="", description="Broncodering van het gebrek.")
+    omschrijving: SkipJsonSchema[str] = Field(default="", description="Oorspronkelijke bronomschrijving.")
+    figuurnummer: SkipJsonSchema[str | NietBeschikbaar] = Field(default="", description="Figuurnummer uit de bron.")
+    start_buik_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Afstand vanaf het startrak in meters waar de buik begint."),
+    )
+    eind_buik_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Afstand vanaf het startrak in meters waar de buik eindigt."),
+    )
+    lengte_buik_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Lengte van de buik in meters."),
+    )
+    uitbuiking_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Mate van uitbuiging in centimeters."),
+    )
 
     @computed_field
     @property
@@ -452,8 +495,13 @@ class BuikInWand(Gebrek):
 
         return NietBeschikbaar.LEEG
 
+    @computed_field
+    @property
+    def gebrek_type(self) -> str:
+        return self.__class__.__name__
 
-class Scheefstand(Gebrek):
+
+class Scheefstand(BaseModel):
     """Model voor scheefstand.
 
     Attributes
@@ -477,10 +525,32 @@ class Scheefstand(Gebrek):
         Lengte van de scheefstand in meters. Wordt afgeleid als niet direct beschikbaar.
     """
 
-    start_scheefstand_van_startrak_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    eind_scheefstand_van_startrak_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    lengte_scheefstand_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    hoek_graden: int | NietBeschikbaar = NietBeschikbaar.LEEG
+    model_config = ConfigDict(extra="ignore", json_schema_extra=_remove_schema_defaults)
+
+    type: Literal["scheefstand"] = Field(
+        default="scheefstand",
+        description="Type tag voor scheefstand.",
+        json_schema_extra=_literal_tag_schema,
+    )
+    codering: SkipJsonSchema[str] = Field(default="", description="Broncodering van het gebrek.")
+    omschrijving: SkipJsonSchema[str] = Field(default="", description="Oorspronkelijke bronomschrijving.")
+    figuurnummer: SkipJsonSchema[str | NietBeschikbaar] = Field(default="", description="Figuurnummer uit de bron.")
+    start_scheefstand_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Afstand vanaf het startrak in meters waar de scheefstand begint."),
+    )
+    eind_scheefstand_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Afstand vanaf het startrak in meters waar de scheefstand eindigt."),
+    )
+    lengte_scheefstand_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Lengte van de scheefstand in meters."),
+    )
+    hoek_graden: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Hoek van de scheefstand in graden."),
+    )
 
     @computed_field
     @property
@@ -527,8 +597,13 @@ class Scheefstand(Gebrek):
 
         return NietBeschikbaar.LEEG
 
+    @computed_field
+    @property
+    def gebrek_type(self) -> str:
+        return self.__class__.__name__
 
-class LokaalVerdwenenMetselwerk(Gebrek):
+
+class LokaalVerdwenenMetselwerk(BaseModel):
     """Model voor lokaal verdwenen metselwerk.
 
     Attributes
@@ -543,13 +618,119 @@ class LokaalVerdwenenMetselwerk(Gebrek):
         Diepte van het verdwenen metselwerk in centimeters.
     """
 
-    afstand_van_startrak_m: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    breedte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
-    hoogte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
-    diepte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
+    model_config = ConfigDict(extra="ignore", json_schema_extra=_remove_schema_defaults)
+
+    type: Literal["lokaal_verdwenen_metselwerk"] = Field(
+        default="lokaal_verdwenen_metselwerk",
+        description="Type tag voor lokaal verdwenen metselwerk zonder expliciete grondvoerende werking.",
+        json_schema_extra=_literal_tag_schema,
+    )
+    codering: SkipJsonSchema[str] = Field(default="", description="Broncodering van het gebrek.")
+    omschrijving: SkipJsonSchema[str] = Field(default="", description="Oorspronkelijke bronomschrijving.")
+    figuurnummer: SkipJsonSchema[str | NietBeschikbaar] = Field(default="", description="Figuurnummer uit de bron.")
+    afstand_van_startrak_m: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description(
+            "Afstand vanaf het startrak in meters; zoek naar 'vanaf start rak' of 'meter'."
+        ),
+    )
+    breedte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Breedte van het verdwenen metselwerk in centimeters."),
+    )
+    hoogte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Hoogte van het verdwenen metselwerk in centimeters."),
+    )
+    diepte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=_measurement_description("Diepte van het verdwenen metselwerk in centimeters."),
+    )
+
+    @computed_field
+    @property
+    def gebrek_type(self) -> str:
+        return self.__class__.__name__
 
 
-class OnderloopsheidschermBeschadigd(Gebrek):
+class OnderloopsheidschermBeschadigd(BaseModel):
     """Model voor een onderloopsheidscherm."""
 
-    is_beschadigd: bool = True
+    model_config = ConfigDict(extra="ignore", json_schema_extra=_remove_schema_defaults)
+
+    type: Literal["onderloopsheidscherm_beschadigd"] = Field(
+        default="onderloopsheidscherm_beschadigd",
+        description="Type tag voor schade aan een onderloopsheidscherm.",
+        json_schema_extra=_literal_tag_schema,
+    )
+    codering: SkipJsonSchema[str] = Field(default="", description="Broncodering van het gebrek.")
+    omschrijving: SkipJsonSchema[str] = Field(default="", description="Oorspronkelijke bronomschrijving.")
+    figuurnummer: SkipJsonSchema[str | NietBeschikbaar] = Field(default="", description="Figuurnummer uit de bron.")
+    is_beschadigd: bool = Field(
+        default=True,
+        description="Geeft aan dat in de omschrijving schade aan het onderloopsheidscherm is vastgesteld.",
+    )
+
+    @computed_field
+    @property
+    def gebrek_type(self) -> str:
+        return self.__class__.__name__
+
+
+class OnbekendGebrek(BaseModel):
+    """Fallback model when no supported defect type can be assigned."""
+
+    model_config = ConfigDict(extra="ignore", json_schema_extra=_remove_schema_defaults)
+
+    type: Literal["onbekend"] = Field(
+        default="onbekend",
+        description="Type tag voor een onbekend gebrek.",
+        json_schema_extra=_literal_tag_schema,
+    )
+    codering: SkipJsonSchema[str] = Field(default="", description="Broncodering van het gebrek.")
+    omschrijving: SkipJsonSchema[str] = Field(default="", description="Oorspronkelijke bronomschrijving.")
+    figuurnummer: SkipJsonSchema[str | NietBeschikbaar] = Field(default="", description="Figuurnummer uit de bron.")
+    reden: str = Field(description="Korte reden waarom geen ondersteund gebrekstype kon worden toegewezen.")
+
+    @computed_field
+    @property
+    def gebrek_type(self) -> str:
+        return self.__class__.__name__
+
+
+GebrekCollectionItem: TypeAlias = Union[
+    Scheur,
+    ScheurMetselwerk,
+    ScheurHout,
+    GrondVoerendGat,
+    BuikInWand,
+    Scheefstand,
+    LokaalVerdwenenMetselwerk,
+    OnderloopsheidschermBeschadigd,
+    OnbekendGebrek,
+]
+GebrekModel: TypeAlias = Union[Gebrek, GebrekCollectionItem]
+ScheurType: TypeAlias = Union[Scheur, ScheurMetselwerk, ScheurHout]
+GEBREK_MODEL_TYPES = (
+    Gebrek,
+    Scheur,
+    ScheurMetselwerk,
+    ScheurHout,
+    GrondVoerendGat,
+    BuikInWand,
+    Scheefstand,
+    LokaalVerdwenenMetselwerk,
+    OnderloopsheidschermBeschadigd,
+    OnbekendGebrek,
+)
+SCHEUR_TYPES = (Scheur, ScheurMetselwerk, ScheurHout)
+
+
+class GebrekCollection(BaseModel):
+    """Response-format wrapper for a heterogeneous list of classified defects."""
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_remove_schema_defaults)
+
+    gebreken: list[GebrekCollectionItem] = Field(
+        description="Alle afzonderlijke gebreken uit de omschrijving, met één object per verschillend gebrek."
+    )

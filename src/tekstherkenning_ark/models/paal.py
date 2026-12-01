@@ -5,7 +5,7 @@ from pydantic import computed_field
 
 from tekstherkenning_ark.enums import AansluitingStatus, MateriaalOnderbouw, NietBeschikbaar, SchoorStand
 from tekstherkenning_ark.logger import get_logger
-from tekstherkenning_ark.models.gebrek import Gebrek, Scheefstand, Scheur, ScheurHout
+from tekstherkenning_ark.models.gebrek import SCHEUR_TYPES, GebrekModel, Scheefstand
 from tekstherkenning_ark.models.houtmonster import Houtmonster
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
@@ -44,7 +44,7 @@ class Paal(RakBaseModel):
     """
 
     # Te vinden in de schades en gebreken tabellen van hoofdstuk 5.
-    gebreken: list[Gebrek] = []
+    gebreken: list[GebrekModel] = []
 
     # Te vinden in de meettabel funderingspalen, Bijlage 3, kolom 'Paalnummer'.
     paal_nummer: str
@@ -137,7 +137,7 @@ class Paal(RakBaseModel):
     @property
     def n_scheuren(self) -> int:
         """Geef het aantal scheuren terug dat is geconstateerd in deze paal."""
-        return len([gebrek for gebrek in self.gebreken if isinstance(gebrek, Scheur)])
+        return len([gebrek for gebrek in self.gebreken if isinstance(gebrek, SCHEUR_TYPES)])
 
     @computed_field
     @property

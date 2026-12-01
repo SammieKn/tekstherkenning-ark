@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import pandas as pd
 from pydantic import computed_field
 
@@ -7,13 +8,12 @@ from tekstherkenning_ark.logger import get_logger
 
 logger = get_logger(__name__)
 from tekstherkenning_ark.models.gebrek import (
+    SCHEUR_TYPES,
     BuikInWand,
-    Gebrek,
     GrondVoerendGat,
     LokaalVerdwenenMetselwerk,
     Scheefstand,
-    Scheur,
-    ScheurMetselwerk,
+    ScheurType,
 )
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 
@@ -70,9 +70,9 @@ class Bovenbouw(RakBaseModel):
         return "bovenbouw"
 
     @property
-    def scheuren(self) -> list[Scheur]:
+    def scheuren(self) -> list[ScheurType]:
         """Return a list of all Scheur gebreken in this Bovenbouw."""
-        return [gebrek for gebrek in self.gebreken or [] if isinstance(gebrek, Scheur)]
+        return [gebrek for gebrek in self.gebreken or [] if isinstance(gebrek, SCHEUR_TYPES)]
 
     @computed_field
     @property
@@ -149,10 +149,10 @@ class Bovenbouw(RakBaseModel):
 
     @computed_field
     @property
-    def scheefstand_met_scheur_in_wand(self) -> list[tuple[Scheefstand, Scheur]]:
+    def scheefstand_met_scheur_in_wand(self) -> list[tuple[Scheefstand, ScheurType]]:
         """Returnt een list of tuples met Scheefstand gebreken en hun bijbehorende Scheur gebreken."""
         scheefstand_gebreken = [gebrek for gebrek in self.gebreken if isinstance(gebrek, Scheefstand)]
-        scheur_gebreken = [gebrek for gebrek in self.gebreken if isinstance(gebrek, Scheur)]
+        scheur_gebreken = [gebrek for gebrek in self.gebreken if isinstance(gebrek, SCHEUR_TYPES)]
 
         scheefstand_met_scheur = []
 
@@ -185,10 +185,10 @@ class Bovenbouw(RakBaseModel):
 
     @computed_field
     @property
-    def buik_met_scheur_in_wand(self) -> list[tuple[BuikInWand, Scheur]]:
+    def buik_met_scheur_in_wand(self) -> list[tuple[BuikInWand, ScheurType]]:
         """Returnt een list of tuples met BuikInWand gebreken en hun bijbehorende Scheur gebreken."""
         buik_in_wand_gebreken = [gebrek for gebrek in self.gebreken if isinstance(gebrek, BuikInWand)]
-        scheur_gebreken = [gebrek for gebrek in self.gebreken if isinstance(gebrek, Scheur)]
+        scheur_gebreken = [gebrek for gebrek in self.gebreken if isinstance(gebrek, SCHEUR_TYPES)]
 
         buik_met_scheur = []
 

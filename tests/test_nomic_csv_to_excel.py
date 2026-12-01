@@ -19,7 +19,7 @@ from tekstherkenning_ark.enums import AansluitingStatus, MateriaalBovenbouw, Nie
 from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
-from tekstherkenning_ark.models.gebrek import Gebrek, GebrekOmschrijving, ScheurHout
+from tekstherkenning_ark.models.gebrek import Gebrek, GebrekModel, GebrekOmschrijving, ScheurHout
 from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.paal import Paal
@@ -189,8 +189,8 @@ def test_process_rak_enriches_missing_fields_and_classifies_generic_defects(monk
     )
     rak = Rak(rakdelen=[rakdeel], raknaam="TESTRAK", totale_lengte_m=12.0)
 
-    async def classify_defect(defect: Gebrek) -> list[Gebrek]:
-        return [ScheurHout(**defect.model_dump())]
+    async def classify_defect(defect: Gebrek) -> list[GebrekModel]:
+        return [ScheurHout(**defect._values_for_classification())]
 
     monkeypatch.setattr(
         RakdeelOmschrijving,
@@ -206,8 +206,8 @@ def test_process_rak_enriches_missing_fields_and_classifies_generic_defects(monk
     assert isinstance(rakdeel.gebreken[0], ScheurHout)
     assert rakdeel.gebreken[0].codering == "GB1"
     assert rakdeel.gebreken[0].figuurnummer == "2"
-    assert rakdeel.gebreken[0].citaat == "Broncitaat"
-    assert rakdeel.gebreken[0].nomic_gebrek_type == "ScheurHout"
+    assert rakdeel.gebreksomschrijvingen[0].citaat == "Broncitaat"
+    assert rakdeel.gebreksomschrijvingen[0].gebrek_type == "ScheurHout"
     assert rakdeel.gebreksomschrijvingen[0].omschrijving == "Een scheur."
     assert rakdeel.onderbouw.materiaal is NietBeschikbaar.LEEG
 

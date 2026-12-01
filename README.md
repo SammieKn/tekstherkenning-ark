@@ -69,6 +69,9 @@ extra CSV-kolommen worden als tekst ingelezen en blijven behouden, ook cijfers m
 Omschrijvingen zonder bekend rakdeel komen op het rak terecht; onbekende onderdelen of
 modelpaden worden op het bijbehorende rakdeel bewaard. `gebreken` bevat alleen resultaten
 die later zijn toegevoegd.
+Geclassificeerde gebreken gebruiken afzonderlijke getagde modellen; onbekende gevallen krijgen
+het type `OnbekendGebrek`. `GebrekCollection` is alleen de object-root voor het LLM-response-schema
+en wordt niet in de rakhiërarchie opgeslagen.
 Een Excel-export van een onbewerkt ingelezen rak bevat daarom nog geen geclassificeerde gebreken.
 
 Het bestaande script `uv run python scripts\nomic_csv_to_excel.py --csv-dir <map>`

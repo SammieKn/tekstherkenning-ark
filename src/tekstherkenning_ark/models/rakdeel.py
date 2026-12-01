@@ -11,6 +11,7 @@ from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import (
     BuikInWand,
     Gebrek,
+    GebrekModel,
     GrondVoerendGat,
     LokaalVerdwenenMetselwerk,
     OnderloopsheidschermBeschadigd,
@@ -239,8 +240,8 @@ class Rakdeel(RakBaseModel):
 
     @staticmethod
     def assign_gebreken_to_palen_kespen(
-        gebreken: list[Gebrek], palen_dict: dict[str, list[Paal]], kespen_dict: dict[str, list[Kesp]]
-    ) -> list[Gebrek]:
+        gebreken: list[GebrekModel], palen_dict: dict[str, list[Paal]], kespen_dict: dict[str, list[Kesp]]
+    ) -> list[GebrekModel]:
         """Probeer gebreken toe te wijzen aan palen of kespen op basis van codering. Als dit niet lukt, worden ze teruggegeven als 'overige gebreken'."""
         overige_gebreken = []
 
@@ -324,14 +325,14 @@ class Rakdeel(RakBaseModel):
         # Assign toestandsbepalingen that could not be classified to the rakdeel itself
         self.toestand_onderdelen = rakdeel_toestand_onderdelen
 
-    def assign_overige_gebreken_to_children(self, gebreken: list[Gebrek]) -> None:
+    def assign_overige_gebreken_to_children(self, gebreken: list[GebrekModel]) -> None:
         """Voeg gebreken toe aan het model. Indien mogelijk worden gebreken
         verdeeld over onderliggende componenten (kespen, palen, etc). Algemene
         gebreken worden opgeslagen in het Rakdeel model zelf.
 
         Parameters
         ----------
-        gebreken : list[Gebrek]
+        gebreken : list[GebrekModel]
             Lijst van gebreken onttrokken uit de gebreken tabel in het duikrapport.
         """
 
@@ -339,7 +340,7 @@ class Rakdeel(RakBaseModel):
             gebrek_assigned = False
 
             # Match gebreken to onderdeel
-            if isinstance(gebrek, (Scheur, ScheurMetselwerk, LokaalVerdwenenMetselwerk)):
+            if isinstance(gebrek, (Scheur, ScheurMetselwerk, ScheurHout, LokaalVerdwenenMetselwerk)):
                 self.bovenbouw.gebreken.append(gebrek)
                 gebrek_assigned = True
 

@@ -10,14 +10,13 @@ from pydantic_core.core_schema import ValidationInfo
 
 from tekstherkenning_ark import utils
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.models.gebrek import Gebrek, GebrekOmschrijving
+from tekstherkenning_ark.models.gebrek import Gebrek, GebrekModel, GebrekOmschrijving
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
 from tekstherkenning_ark.models.toestand_onderdeel import ToestandOnderdeel
 
 T = TypeVar("T", Gebrek, OnverwachtResultaat, ToestandOnderdeel)
 
-gebrek_classes = tuple([Gebrek] + Gebrek.__subclasses__())
-T_Gebrek = TypeVar("T_Gebrek", bound=Union[gebrek_classes])
+T_Gebrek = TypeVar("T_Gebrek", bound=GebrekModel)
 
 
 def validate_with_onverwacht_fallback(value: Any, handler, info: ValidationInfo) -> Any:
@@ -46,7 +45,7 @@ class RakBaseModel(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     # We add all gebrek subtypes here for proper json serialization of gebrek subclasses
-    gebreken: list[T_Gebrek] = []
+    gebreken: list[GebrekModel] = []
     gebreksomschrijvingen: list[GebrekOmschrijving] = []
     opmerkingen: str = ""
     toestand_onderdelen: list[ToestandOnderdeel] = []
@@ -261,13 +260,13 @@ class RakBaseModel(BaseModel):
         return self._get_all_with_path(obj_type=OnverwachtResultaat)
 
     @property
-    def alle_gebreken(self) -> list[tuple[str, Gebrek]]:
+    def alle_gebreken(self) -> list[tuple[str, GebrekModel]]:
         """Return a list of tuples (path, gebrek) for all Gebrek objects in this model and its children.
 
         The path is a slash-separated string of identifiers showing the hierarchy,
         e.g., 'raknaam/rakdeel_id/onderbouw/paal_nummer'.
         """
-        return self._get_all_with_path(obj_type=Gebrek)
+        return cast(list[tuple[str, GebrekModel]], self._get_all_with_path(obj_type=Gebrek))
 
     @property
     def alle_toestandsbepalingen(self) -> list[tuple[str, ToestandOnderdeel]]:

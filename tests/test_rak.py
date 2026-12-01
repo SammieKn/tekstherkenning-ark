@@ -7,10 +7,11 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from polyfactory.factories.pydantic_factory import ModelFactory
+from pydantic import BaseModel
 
 from tekstherkenning_ark.enums import MateriaalBovenbouw, MateriaalOnderbouw, NietBeschikbaar
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
-from tekstherkenning_ark.models.gebrek import Gebrek, Scheur
+from tekstherkenning_ark.models.gebrek import GEBREK_MODEL_TYPES, Gebrek, GebrekModel, Scheur
 from tekstherkenning_ark.models.houtmonster import Houtmonster
 from tekstherkenning_ark.models.rak import Rak
 
@@ -21,6 +22,19 @@ def _write_nomic_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, 
         writer = csv.DictWriter(csv_file, fieldnames=columns)
         writer.writeheader()
         writer.writerows(rows)
+
+
+def _without_defect_type_tags(value):
+    """Normalize serialized defects for comparison with legacy untagged fixtures."""
+    if isinstance(value, dict):
+        return {
+            key: _without_defect_type_tags(item)
+            for key, item in value.items()
+            if not (key == "type" and "gebrek_type" in value)
+        }
+    if isinstance(value, list):
+        return [_without_defect_type_tags(item) for item in value]
+    return value
 
 
 def _create_boorweerstandsmetingen_csv_fixture(csv_dir: Path) -> None:
@@ -511,8 +525,8 @@ def test_nomic_cli_loads_and_classifies_before_export(tmp_path: Path, monkeypatc
     csv_dir.mkdir()
     _create_nomic_csv_fixture(csv_dir)
 
-    async def classify(defect: Gebrek) -> list[Gebrek]:
-        return [Scheur(**defect.model_dump())]
+    async def classify(defect: Gebrek) -> list[GebrekModel]:
+        return [Scheur(**defect._values_for_classification())]
 
     monkeypatch.setattr(Gebrek, "classify_gebrek", classify)
     output_path = process_nomic_directory(csv_dir, tmp_path / "exports")
@@ -534,7 +548,7 @@ def test_nomic_cli_does_not_export_on_classification_error(
     csv_dir.mkdir()
     _create_nomic_csv_fixture(csv_dir)
 
-    async def fail_classification(defect: Gebrek) -> list[Gebrek]:
+    async def fail_classification(defect: Gebrek) -> list[GebrekModel]:
         raise RuntimeError("Classification failed")
 
     monkeypatch.setattr(Gebrek, "classify_gebrek", fail_classification)
@@ -697,16 +711,17 @@ class TestRakToJson:
         expected_dict = json.loads(mock_rak_with_scheuren_json)
         actual_dict = json.loads(json_str)
 
-        assert (
-            actual_dict["rakdelen"][0]["bovenbouw"]["gebreken"]
-            == expected_dict["rakdelen"][0]["bovenbouw"]["gebreken"]
+        assert _without_defect_type_tags(actual_dict["rakdelen"][0]["bovenbouw"]["gebreken"]) == _without_defect_type_tags(
+            expected_dict["rakdelen"][0]["bovenbouw"]["gebreken"]
         ), "Gebreken in bovenbouw komen niet overeen"
 
-        assert actual_dict["rakdelen"][0]["alle_gebreken"] == expected_dict["rakdelen"][0]["alle_gebreken"]
+        assert _without_defect_type_tags(actual_dict["rakdelen"][0]["alle_gebreken"]) == _without_defect_type_tags(
+            expected_dict["rakdelen"][0]["alle_gebreken"]
+        )
 
-    @pytest.mark.parametrize("gebrek_class", [Gebrek] + Gebrek.__subclasses__())
-    def test_gebrek_subclasses_to_json(self, gebrek_class: type[Gebrek]):
-        """Test that all Gebrek subclasses can be serialized to JSON."""
+    @pytest.mark.parametrize("gebrek_class", GEBREK_MODEL_TYPES)
+    def test_defect_models_to_json(self, gebrek_class: type[BaseModel]):
+        """Test every standalone defect model can be serialized in a Rak."""
 
         # Create a mock instance of the subclass using a ModelFactory,
         # which will fill in all required fields with dummy data
@@ -734,7 +749,7 @@ class TestRakToJson:
         # Retrieve all expected fields for the subclass
         expected_fields = list(gebrek_class.model_fields.keys()) + list(gebrek_class.model_computed_fields.keys())
 
-        # Subclasses should have more fields than the base Gebrek class
+        # Typed defect models include their own fields rather than inheriting them.
         if gebrek_class != Gebrek:
             assert len(expected_fields) > len(Gebrek.model_fields) + len(Gebrek.model_computed_fields)
 
