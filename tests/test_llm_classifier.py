@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import get_args
 from unittest.mock import Mock
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError, create_model
 
 from tekstherkenning_ark.llm import llm_classifier
 from tekstherkenning_ark.models.gebrek import (
@@ -20,6 +21,7 @@ from tekstherkenning_ark.models.gebrek import (
     ScheurHout,
     ScheurMetselwerk,
 )
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 
 GEBREK_SUBCLASSES = {
     Scheur,
@@ -62,6 +64,69 @@ def test_gebrek_subclass_fields_have_descriptions_and_valid_strict_schema() -> N
     assert schema["type"] == "object"
     assert schema["additionalProperties"] is False
     assert "items" in schema["required"]
+    assert len(schema["properties"]["items"]["items"]["anyOf"]) == len(GEBREK_SUBCLASSES)
+    for model in subclass_types:
+        assert "kind" in schema["$defs"][model.__name__]["required"]
+
+
+def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep distinct tagged subclasses with identical fields through extraction, cache, and source JSON."""
+    monkeypatch.setattr(llm_classifier.constants, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("AZURE_MODEL_NAME", "test-model")
+    values = {"afstand_van_startrak_m": 2.0, "breedte_cm": 3, "hoogte_cm": 4, "diepte_cm": 5}
+    payload = {
+        "items": [
+            {"kind": "GrondVoerendGat", **values},
+            {"kind": "LokaalVerdwenenMetselwerk", **values},
+            {"kind": "ScheurHout", "diepte_cm": 9, "orientatie": "verticaal"},
+        ]
+    }
+
+    def parse(**kwargs):
+        return SimpleNamespace(output_parsed=kwargs["text_format"].model_validate(payload))
+
+    client = Mock()
+    client.responses.parse.side_effect = parse
+    expected_types = [GrondVoerendGat, LokaalVerdwenenMetselwerk, ScheurHout]
+
+    first = llm_classifier.extract_list_of_models_from_text(Gebrek, "system", "omschrijving", client)
+    cached = llm_classifier.extract_list_of_models_from_text(Gebrek, "system", "omschrijving", client)
+    assert [type(item) for item in first] == expected_types
+    assert [type(item) for item in cached] == expected_types
+    client.responses.parse.assert_called_once()
+
+    source = GebrekOmschrijving(codering="G1", omschrijving="omschrijving", figuurnummer="", extracted_gebreken=cached)
+    restored = GebrekOmschrijving.model_validate_json(source.model_dump_json())
+    assert [type(item) for item in restored.extracted_gebreken] == expected_types
+    assert restored.extracted_gebreken == cached
+
+
+def test_collection_rejects_unknown_kind() -> None:
+    """A response with an unknown discriminator must not be classified as another defect."""
+    collection_model = llm_classifier._collection_of(Gebrek)
+    with pytest.raises(ValidationError):
+        collection_model.model_validate({"items": [{"kind": "Unknown"}]})
+
+
+def test_cache_key_changes_when_response_schema_changes(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cache written for an earlier schema must not be used by a same-named updated model."""
+    monkeypatch.setattr(llm_classifier.constants, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("AZURE_MODEL_NAME", "test-model")
+    original_model = create_model("Result", original=(str, ...))
+    changed_model = create_model("Result", changed=(str, ...))
+    client = Mock()
+    client.responses.parse.side_effect = [
+        SimpleNamespace(output_parsed=original_model(original="old")),
+        SimpleNamespace(output_parsed=changed_model(changed="new")),
+    ]
+
+    llm_classifier.extract_model_from_text(original_model, "system", "user", client)
+    result = llm_classifier.extract_model_from_text(changed_model, "system", "user", client)
+
+    assert result.changed == "new"
+    assert client.responses.parse.call_count == 2
 
 
 def test_extract_list_of_models_returns_items_from_collection(
@@ -81,9 +146,7 @@ def test_extract_list_of_models_returns_items_from_collection(
         client: object,
         use_cache: bool,
     ) -> BaseModel:
-        captured.append(
-            (response_format, system_prompt, omschrijving, client, use_cache)
-        )
+        captured.append((response_format, system_prompt, omschrijving, client, use_cache))
         return response_format.model_validate({"items": expected_items})
 
     extract_mock = Mock(side_effect=fake_extract)

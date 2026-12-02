@@ -1,49 +1,63 @@
-"""Compatibility bridge for classifying imported Nomic defect descriptions."""
+"""Classify imported Nomic defect descriptions."""
 
-import asyncio
+from typing import Annotated, get_args, get_origin
 
+from tekstherkenning_ark.llm.llm_classifier import GEBREK_PROMPT, _collection_of, extract_list_of_models_from_text
 from tekstherkenning_ark.models.gebrek import Gebrek
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 
 
-def _source_to_generic_defect(source: GebrekOmschrijving) -> Gebrek:
-    """Preserve source columns when adapting a row to the legacy classifier."""
-    values = source.model_dump()
-    if "gebrek_type" in values:
-        values["nomic_gebrek_type"] = values.pop("gebrek_type")
-    return Gebrek(**values)
+def _validate_gebrek_subtype_coverage() -> None:
+    """Ensure the extraction response and storage field support the same defect types.
+
+    Raises
+    ------
+    ValueError
+        If the storage union is missing or adds a defect subtype compared with
+        the response model generated from ``Gebrek``.
+    """
+    # Compare class identities so adding a new Gebrek subclass requires updating GebrekVariant.
+    collection_model = _collection_of(Gebrek)
+    collection_items = get_args(collection_model.model_fields["items"].annotation)[0]
+    source_field = GebrekOmschrijving.model_fields["extracted_gebreken"].annotation
+    source_list = next(arg for arg in get_args(source_field) if get_origin(arg) is list)
+    source_items = get_args(source_list)[0]
+
+    # The source annotation wraps the union in Annotated for Pydantic's discriminator.
+    if get_origin(source_items) is Annotated:
+        source_items = get_args(source_items)[0]
+    collection_types = set(get_args(collection_items) or (collection_items,))
+    source_types = set(get_args(source_items) or (source_items,))
+    if collection_types != source_types:
+        missing = sorted(model.__name__ for model in collection_types - source_types)
+        unexpected = sorted(model.__name__ for model in source_types - collection_types)
+        raise ValueError(f"Gebrek subtype mismatch: missing={missing}, unexpected={unexpected}")
 
 
-async def classify_nomic_defects(root: RakBaseModel) -> None:
-    """Classify imported descriptions and legacy generic defects.
+def classify_gebreken(root: RakBaseModel) -> None:
+    """Classify unprocessed source descriptions serially.
 
     Parameters
     ----------
     root : RakBaseModel
         Root of the hierarchy to classify.
 
-    Raises
-    ------
-    ValueError
-        If source descriptions and existing classified defects are both present.
     """
+    _validate_gebrek_subtype_coverage()
     owners = list(root._walk_hierarchy())
-    if any(owner.gebreksomschrijvingen for owner in owners) and any(owner.gebreken for owner in owners):
-        raise ValueError("Classified defects already exist; clear them before classifying descriptions again.")
-    generic_defects = [(owner, gebrek) for owner in owners for gebrek in owner.gebreken if type(gebrek) is Gebrek]
-    source_defects = [
-        (owner, _source_to_generic_defect(source)) for owner in owners for source in owner.gebreksomschrijvingen
+    pending_descriptions = [
+        description
+        for owner in owners
+        for description in owner.gebreksomschrijvingen
+        if description.extracted_gebreken is None
     ]
-    generic_defects.extend(source_defects)
-    if not generic_defects:
+    if not pending_descriptions:
         return
 
-    classified = await asyncio.gather(*(Gebrek.classify_gebrek(gebrek) for _, gebrek in generic_defects))
-    replacements = {id(gebrek): result for (_, gebrek), result in zip(generic_defects, classified)}
-    for owner in owners:
-        owner.gebreken = [
-            replacement for gebrek in owner.gebreken for replacement in replacements.get(id(gebrek), [gebrek])
-        ]
-    for owner, gebrek in source_defects:
-        owner.gebreken.extend(replacements[id(gebrek)])
+    for description in pending_descriptions:
+        description.extracted_gebreken = extract_list_of_models_from_text(
+            Gebrek,
+            GEBREK_PROMPT,
+            description.omschrijving,
+        )

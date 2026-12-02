@@ -119,6 +119,7 @@ class Rak(RakBaseModel):
     def from_nomic_csvs(cls, csv_dir: Path) -> Rak:
         """Load Nomic tables through their model parsers and assemble one Rak hierarchy."""
 
+        # Load each Nomic table through its model-specific parser.
         rak_objects = cls.from_nomic_csv(csv_dir)
         rakdelen = Rakdeel.from_nomic_csv(csv_dir)
         boorweerstandsmetingen = Boorweerstandsmeting.from_nomic_csv(csv_dir)
@@ -131,6 +132,7 @@ class Rak(RakBaseModel):
         nomic_samenvattingen = NomicRecord.from_nomic_csv(csv_dir, constants.NOMIC_SAMENVATTING_CSV_FNAME)
         nomic_wijzigingen = NomicRecord.from_nomic_csv(csv_dir, constants.NOMIC_WIJZIGING_CSV_FNAME)
 
+        # Validate the Rak record and attach its optional auxiliary tables.
         if len(rak_objects) != 1:
             rak_path = csv_dir / constants.RAK_CSV_FNAME
             raise ValueError(f"Expected exactly one rak record in {rak_path}")
@@ -142,6 +144,8 @@ class Rak(RakBaseModel):
         rak.nomic_wijzigingen = nomic_wijzigingen or []
         if not rak.raknaam.strip():
             raise ValueError(f"The raknaam in {csv_dir / constants.RAK_CSV_FNAME} must not be empty")
+
+        # Initialize Rakdeel structures and index them for child assignment.
         rakdeel_by_id = {rakdeel.rakdeel_id: rakdeel for rakdeel in rakdelen}
         if len(rakdeel_by_id) != len(rakdelen):
             raise ValueError("rakdelen.csv contains duplicate rakdeel IDs")
@@ -150,12 +154,7 @@ class Rak(RakBaseModel):
             rakdeel.onderbouw = Onderbouw(palen=[], kespen=[])
         rak.rakdelen = rakdelen
 
-        paal_count = sum(len(palen) for palen in palen_by_id.values())
-        kesp_count = sum(len(kespen) for kespen in kespen_by_id.values())
-        # if paal_count != sum(len(set(paal.paal_nummer for paal in palen)) for palen in palen_by_id.values()):
-        #     raise ValueError("palen.csv contains duplicate paal numbers within a rakdeel")
-        # if kesp_count != sum(len(set(kesp.kesp_nummer for kesp in kespen)) for kespen in kespen_by_id.values()):
-        #     raise ValueError("kespen.csv contains duplicate kesp numbers within a rakdeel")
+        # Attach piles and crossbeams to their Rakdeel, keeping unmatched rows on Rak.
         for rakdeel_id, palen in palen_by_id.items():
             if rakdeel_id in rakdeel_by_id:
                 rakdeel_by_id[rakdeel_id].onderbouw.palen = palen
@@ -167,6 +166,7 @@ class Rak(RakBaseModel):
             else:
                 rak.unassigned_kespen.extend(kespen)
 
+        # Attach wood samples to their pile, or retain them as unassigned.
         paal_by_key = {
             (rakdeel_id, paal.paal_nummer): paal for rakdeel_id, palen in palen_by_id.items() for paal in palen
         }
@@ -177,6 +177,7 @@ class Rak(RakBaseModel):
             else:
                 paal.houtmonsters.extend(houtmonsters)
 
+        # Assign condition records to the matching Rakdeel and its children.
         for rakdeel_id, toestanden in toestanden_by_id.items():
             rakdeel = rakdeel_by_id.get(rakdeel_id)
             if rakdeel is None:
@@ -185,6 +186,7 @@ class Rak(RakBaseModel):
             rakdeel.toestand_onderdelen.extend(toestanden)
             rakdeel.assign_toestandsbepalingen_to_children()
 
+        # Place defect descriptions on their referenced component or nearest known owner.
         for (rakdeel_id, model_pad, component_id), omschrijvingen in gebrek_omschrijvingen_by_target.items():
             rakdeel = rakdeel_by_id.get(rakdeel_id)
             if rakdeel is None:

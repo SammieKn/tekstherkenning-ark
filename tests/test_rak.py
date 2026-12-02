@@ -3,6 +3,7 @@
 import csv
 import json
 from pathlib import Path
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -11,6 +12,7 @@ from polyfactory.factories.pydantic_factory import ModelFactory
 from tekstherkenning_ark.enums import MateriaalBovenbouw, MateriaalOnderbouw, NietBeschikbaar
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.gebrek import Gebrek, Scheur
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.houtmonster import Houtmonster
 from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.rak import Rak
@@ -325,18 +327,10 @@ def _create_nomic_csv_fixture(
         )
 
 
-def test_from_nomic_csvs_builds_rak_hierarchy_and_source_descriptions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """Load source descriptions without invoking classification."""
+def test_from_nomic_csvs_builds_rak_hierarchy_and_source_descriptions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Load source descriptions and preserve them through classification and export."""
     _create_nomic_csv_fixture(tmp_path, include_houtmonsters=True)
     _create_boorweerstandsmetingen_csv_fixture(tmp_path)
-    monkeypatch.setattr(
-        Gebrek,
-        "classify_gebrek",
-        lambda *_args: pytest.fail("Nomic loading must not invoke the classifier"),
-    )
-
     rak = Rak.from_nomic_csvs(tmp_path)
     rakdeel = rak.rakdelen[0]
 
@@ -355,11 +349,12 @@ def test_from_nomic_csvs_builds_rak_hierarchy_and_source_descriptions(
     assert rakdeel.onderbouw.palen[0].bron_rij == "P1.1 | 200 | 210"
     paal_gebrek = rakdeel.onderbouw.palen[0].gebreksomschrijvingen[0]
     assert paal_gebrek.codering == "TESTRAK/P1.1/GB"
-    assert paal_gebrek.gebrek_type == "Aantasting"
+    assert paal_gebrek.nomic_gebrek_type == "Aantasting"
     assert paal_gebrek.citaat == "Een paalcitaat."
     assert rakdeel.onderbouw.kespen[0].kesp_nummer == "K1"
-    assert rakdeel.bovenbouw.gebreksomschrijvingen[0].gebrek_type == "ScheurMetselwerk"
-    assert not rak.alle_gebreken
+    assert rakdeel.bovenbouw.gebreksomschrijvingen[0].nomic_gebrek_type == "ScheurMetselwerk"
+    with pytest.raises(ValueError, match="has not been classified"):
+        _ = rak.alle_gebreken
     assert rakdeel.bovenbouw.materiaal is NietBeschikbaar.LEEG
     assert rakdeel.bovenbouw.bovenkant_deksteen_cm_tov_nap is None
     assert rakdeel.onderbouw.materiaal is NietBeschikbaar.LEEG
@@ -374,6 +369,13 @@ def test_from_nomic_csvs_builds_rak_hierarchy_and_source_descriptions(
     assert rakdeel.onderbouw.onderloopsheidscherm is None
     assert rak.unassigned_houtmonsters == []
 
+    monkeypatch.setattr(
+        "tekstherkenning_ark.llm.nomic_classification.extract_list_of_models_from_text",
+        lambda *_args, **_kwargs: [],
+    )
+    from tekstherkenning_ark.llm.nomic_classification import classify_gebreken
+
+    classify_gebreken(rak)
     restored = Rak.model_validate_json(rak.model_dump_json())
     assert restored.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].citaat == "Een broncitaat."
     assert restored.rakdelen[0].onderbouw.palen[0].gebreksomschrijvingen[0].codering == "TESTRAK/P1.1/GB"
@@ -442,22 +444,21 @@ def test_nomic_cli_loads_and_classifies_before_export(tmp_path: Path, monkeypatc
     csv_dir.mkdir()
     _create_nomic_csv_fixture(csv_dir)
 
-    async def classify(defect: Gebrek) -> list[Gebrek]:
-        return [Scheur(**defect.model_dump())]
-
-    monkeypatch.setattr(Gebrek, "classify_gebrek", classify)
+    monkeypatch.setattr(
+        "tekstherkenning_ark.llm.nomic_classification.extract_list_of_models_from_text",
+        lambda *_args, **_kwargs: [Scheur()],
+    )
     output_path = process_nomic_directory(csv_dir, tmp_path / "exports")
     restored = Rak.model_validate_json(output_path.read_text(encoding="utf-8"))
 
     assert output_path.name.startswith("TESTRAK_")
     assert len(restored.alle_gebreken) == 2
-    assert restored.rakdelen[0].bovenbouw.gebreken[0].codering == "GB1"
+    assert restored.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].codering == "GB1"
+    assert isinstance(restored.rakdelen[0].bovenbouw.gebreken[0], Scheur)
     assert restored.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].citaat == "Een broncitaat."
 
 
-def test_nomic_cli_does_not_export_on_classification_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_nomic_cli_does_not_export_on_classification_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A classification failure must not create an apparently successful JSON export."""
     from tekstherkenning_ark.cli import process_nomic_directory
 
@@ -465,10 +466,10 @@ def test_nomic_cli_does_not_export_on_classification_error(
     csv_dir.mkdir()
     _create_nomic_csv_fixture(csv_dir)
 
-    async def fail_classification(defect: Gebrek) -> list[Gebrek]:
-        raise RuntimeError("Classification failed")
-
-    monkeypatch.setattr(Gebrek, "classify_gebrek", fail_classification)
+    monkeypatch.setattr(
+        "tekstherkenning_ark.llm.nomic_classification.extract_list_of_models_from_text",
+        Mock(side_effect=RuntimeError("Classification failed")),
+    )
     with pytest.raises(RuntimeError, match="Classification failed"):
         process_nomic_directory(csv_dir, tmp_path / "exports")
     assert not (tmp_path / "exports").exists()
@@ -612,17 +613,7 @@ def test_model_csv_loader_raises_for_missing_required_file(tmp_path: Path) -> No
     with pytest.raises(FileNotFoundError, match="constructieomschrijvingen.csv"):
         Rakdeel.from_nomic_csv(tmp_path)
 
-
-
-
-
-
     # header gebrekcodering constructie B tabel meegneomen als onbekend gebrek
-
-
-
-
-
 
     # expected = 1549 + 1"NM" (total len 97, numerical len 96)
 
@@ -648,7 +639,14 @@ class TestRakToJson:
 
         assert actual_dict["rakdelen"][0]["alle_gebreken"] == expected_dict["rakdelen"][0]["alle_gebreken"]
 
-    @pytest.mark.parametrize("gebrek_class", [Gebrek] + Gebrek.__subclasses__())
+    @pytest.mark.parametrize(
+        "gebrek_class",
+        [
+            Scheur,
+            *Scheur.__subclasses__(),
+            *(subclass for subclass in Gebrek.__subclasses__() if subclass is not Scheur),
+        ],
+    )
     def test_gebrek_subclasses_to_json(self, gebrek_class: type[Gebrek]):
         """Test that all Gebrek subclasses can be serialized to JSON."""
 
@@ -667,7 +665,14 @@ class TestRakToJson:
             raknaam="TESTRAK",
             totale_lengte_m=10.0,
             rakdelen=[],
-            gebreken=[instance],
+            gebreksomschrijvingen=[
+                GebrekOmschrijving(
+                    codering="G1",
+                    omschrijving="Test description",
+                    figuurnummer="",
+                    extracted_gebreken=[instance],
+                )
+            ],
         )
 
         # Create the JSON string from the instance
@@ -687,3 +692,6 @@ class TestRakToJson:
             assert (
                 f'"{field}":' in json_str
             ), f"Expected field '{field}' not found in JSON output for {gebrek_class.__name__}"
+
+        restored = Rak.model_validate_json(json_str)
+        assert isinstance(restored.gebreksomschrijvingen[0].extracted_gebreken[0], gebrek_class)

@@ -16,8 +16,12 @@ class Gebrek(BaseModel):
         return self.__class__.__name__
 
 
+# Every concrete defect model declares its own literal `kind`; Pydantic uses it
+# to distinguish subclasses when validating the union in GebrekOmschrijving.
 class Scheur(Gebrek):
     """Model voor een scheur."""
+
+    kind: Literal["Scheur"] = Field(default="Scheur", description="Het concrete gebrekstype.")
 
     afstand_van_startrak_m: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
@@ -42,6 +46,8 @@ class Scheur(Gebrek):
 class ScheurMetselwerk(Scheur):
     """Model voor een scheur in metselwerk."""
 
+    kind: Literal["ScheurMetselwerk"] = Field(default="ScheurMetselwerk", description="Het concrete gebrekstype.")
+
     afstand_van_waterlijn_cm: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="Afstand van de scheur tot de waterlijn in centimeters. Zoek naar 'waterlijn' of 'WL'.",
@@ -63,6 +69,8 @@ class ScheurMetselwerk(Scheur):
 class ScheurHout(Scheur):
     """Model voor een scheur in hout, zoals in een paal of kesp."""
 
+    kind: Literal["ScheurHout"] = Field(default="ScheurHout", description="Het concrete gebrekstype.")
+
     diepte_cm: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="Diepte van de scheur in centimeters.",
@@ -75,6 +83,8 @@ class ScheurHout(Scheur):
 
 class GrondVoerendGat(Gebrek):
     """Model voor een grondvoerend gat achter het metselwerk."""
+
+    kind: Literal["GrondVoerendGat"] = Field(default="GrondVoerendGat", description="Het concrete gebrekstype.")
 
     afstand_van_startrak_m: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
@@ -96,6 +106,8 @@ class GrondVoerendGat(Gebrek):
 
 class BuikInWand(Gebrek):
     """Model voor een buik of uitbuiging in de wand."""
+
+    kind: Literal["BuikInWand"] = Field(default="BuikInWand", description="Het concrete gebrekstype.")
 
     start_buik_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
@@ -122,7 +134,9 @@ class BuikInWand(Gebrek):
         if isinstance(self.start_buik_van_startrak_m_ingevuld, float):
             return self.start_buik_van_startrak_m_ingevuld
 
-        if isinstance(self.eind_buik_van_startrak_m_ingevuld, float) and isinstance(self.lengte_buik_m_ingevuld, float):
+        if isinstance(self.eind_buik_van_startrak_m_ingevuld, float) and isinstance(
+            self.lengte_buik_m_ingevuld, float
+        ):
             return self.eind_buik_van_startrak_m_ingevuld - self.lengte_buik_m_ingevuld
 
         return NietBeschikbaar.LEEG
@@ -160,6 +174,8 @@ class BuikInWand(Gebrek):
 
 class Scheefstand(Gebrek):
     """Model voor een afwijking van de wand uit de verticale stand."""
+
+    kind: Literal["Scheefstand"] = Field(default="Scheefstand", description="Het concrete gebrekstype.")
 
     start_scheefstand_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
@@ -227,6 +243,10 @@ class Scheefstand(Gebrek):
 class LokaalVerdwenenMetselwerk(Gebrek):
     """Model voor lokaal ontbrekend, uitgespoeld of beschadigd metselwerk."""
 
+    kind: Literal["LokaalVerdwenenMetselwerk"] = Field(
+        default="LokaalVerdwenenMetselwerk", description="Het concrete gebrekstype."
+    )
+
     afstand_van_startrak_m: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="Afstand van het startrak in meters. Zoek naar 'vanaf start rak' of een afstand in meters.",
@@ -256,6 +276,10 @@ class LokaalVerdwenenMetselwerk(Gebrek):
 
 class OnderloopsheidschermBeschadigd(Gebrek):
     """Model voor een beschadigd onderloopsheidscherm."""
+
+    kind: Literal["OnderloopsheidschermBeschadigd"] = Field(
+        default="OnderloopsheidschermBeschadigd", description="Het concrete gebrekstype."
+    )
 
     is_beschadigd: bool = Field(
         default=True,

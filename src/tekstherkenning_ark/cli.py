@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import re
 import sys
 from datetime import datetime
 from pathlib import Path
 
-from tekstherkenning_ark.llm.nomic_classification import classify_nomic_defects
+from tekstherkenning_ark.llm.nomic_classification import classify_gebreken
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.rak import Rak
 
@@ -34,7 +33,7 @@ def process_nomic_directory(input_dir: Path, output_dir: Path) -> Path:
     if not input_dir.is_dir():
         raise ValueError(f"Nomic CSV directory does not exist: {input_dir}")
     rak = Rak.from_nomic_csvs(input_dir)
-    asyncio.run(classify_nomic_defects(rak))
+    classify_gebreken(rak)
     name = re.sub(r"[^A-Za-z0-9_-]+", "_", rak.raknaam).strip("_")
     if not name:
         raise ValueError("Rak name cannot be used to create an output filename")

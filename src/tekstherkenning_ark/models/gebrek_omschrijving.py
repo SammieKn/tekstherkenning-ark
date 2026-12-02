@@ -1,13 +1,37 @@
 from pathlib import Path
-from typing import Self
+from typing import Annotated, Self
 
 import pandas as pd
-from pydantic import BaseModel, computed_field
+from pydantic import BaseModel, Field, computed_field
 
 from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import NietBeschikbaar
+from tekstherkenning_ark.models.gebrek import (
+    BuikInWand,
+    GrondVoerendGat,
+    LokaalVerdwenenMetselwerk,
+    OnderloopsheidschermBeschadigd,
+    Scheefstand,
+    Scheur,
+    ScheurHout,
+    ScheurMetselwerk,
+)
 from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.utils import get_kesp_id, get_paal_id
+
+# Keep this union aligned with all concrete Gebrek subclasses; the `kind`
+# discriminator prevents overlapping field sets from selecting the wrong subtype.
+GebrekVariant = Annotated[
+    Scheur
+    | ScheurMetselwerk
+    | ScheurHout
+    | GrondVoerendGat
+    | BuikInWand
+    | Scheefstand
+    | LokaalVerdwenenMetselwerk
+    | OnderloopsheidschermBeschadigd,
+    Field(discriminator="kind"),
+]
 
 
 class GebrekOmschrijving(BaseModel, extra="allow"):
@@ -21,6 +45,8 @@ class GebrekOmschrijving(BaseModel, extra="allow"):
         Omschrijving van het gebrek.
     figuurnummer : str | NietBeschikbaar
         Figuurnummer behorend bij het gebrek.
+    extracted_gebreken : list[GebrekVariant] | None
+        Geclassificeerde gebreken uit de omschrijving, of None zolang deze nog niet is geclassificeerd.
 
     Properties (berekend)
     ---------------------
@@ -31,6 +57,7 @@ class GebrekOmschrijving(BaseModel, extra="allow"):
     codering: str
     omschrijving: str
     figuurnummer: str | NietBeschikbaar
+    extracted_gebreken: list[GebrekVariant] | None = None
 
     @computed_field
     @property
@@ -39,7 +66,7 @@ class GebrekOmschrijving(BaseModel, extra="allow"):
 
     @classmethod
     def from_nomic_df(cls, frame: pd.DataFrame) -> dict[tuple[str, str, str], list[Self]]:
-        """Create generic defects grouped by rakdeel, model path, and component ID.
+        """Create source descriptions grouped by rakdeel, model path, and component ID.
 
         Parameters
         ----------
@@ -48,8 +75,8 @@ class GebrekOmschrijving(BaseModel, extra="allow"):
 
         Returns
         -------
-        dict[tuple[str, str, str], list[Gebrek]]
-            Generic defects keyed by ``(rakdeel_id, model_pad, component_id)``.
+        dict[tuple[str, str, str], list[GebrekOmschrijving]]
+            Source descriptions keyed by ``(rakdeel_id, model_pad, component_id)``.
         """
         columns = ("rakdeel_id", "model_pad", "codering", "omschrijving", "figuurnummer")
         missing_columns = set(columns) - set(frame.columns)

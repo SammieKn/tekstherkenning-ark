@@ -20,6 +20,7 @@ from tekstherkenning_ark.models.gebrek import (
     ScheurHout,
     ScheurMetselwerk,
 )
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.kesp import Kesp
 from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.onderbouw import Onderbouw
@@ -258,48 +259,50 @@ class Rakdeel(RakBaseModel):
 
     @staticmethod
     def assign_gebreken_to_palen_kespen(
-        gebreken: list[Gebrek], palen_dict: dict[str, list[Paal]], kespen_dict: dict[str, list[Kesp]]
-    ) -> list[Gebrek]:
-        """Probeer gebreken toe te wijzen aan palen of kespen op basis van codering. Als dit niet lukt, worden ze teruggegeven als 'overige gebreken'."""
-        overige_gebreken = []
+        gebreksomschrijvingen: list[GebrekOmschrijving],
+        palen_dict: dict[str, list[Paal]],
+        kespen_dict: dict[str, list[Kesp]],
+    ) -> list[GebrekOmschrijving]:
+        """Assign defect descriptions to piles or crossbeams based on their source coding."""
+        overige_omschrijvingen = []
 
-        for gebrek in gebreken:
+        for omschrijving in gebreksomschrijvingen:
 
             kesp = None
             paal = None
 
             # Probeer eerst aan kespen toe te wijzen
-            kesp_id = get_kesp_id(gebrek.codering)
+            kesp_id = get_kesp_id(omschrijving.codering)
             if kesp_id:
                 for kesp_list in kespen_dict.values():
                     kesp = next((k for k in kesp_list if k.kesp_nummer == kesp_id), None)
                     if kesp:
-                        kesp.gebreken.append(gebrek)
+                        kesp.gebreksomschrijvingen.append(omschrijving)
                         break
                 if not kesp:
                     logger.warning(
-                        f"Gevonden kesp ID '{kesp_id}' in gebrek codering zonder overeenkomende kesp in rakdeel."
+                        f"Gevonden kesp ID '{kesp_id}' in gebrekcodering zonder overeenkomende kesp in rakdeel."
                     )
 
             # Probeer dan aan palen toe te wijzen
             if not kesp:
-                paal_id = get_paal_id(gebrek.codering)
+                paal_id = get_paal_id(omschrijving.codering)
                 if paal_id:
                     for paal_list in palen_dict.values():
                         paal = next((p for p in paal_list if p.paal_nummer == paal_id), None)
                         if paal:
-                            paal.gebreken.append(gebrek)
+                            paal.gebreksomschrijvingen.append(omschrijving)
                             break
                     if not paal:
                         logger.warning(
-                            f"Gevonden paal ID '{paal_id}' in gebrek codering zonder overeenkomende paal in rakdeel."
+                            f"Gevonden paal ID '{paal_id}' in gebrekcodering zonder overeenkomende paal in rakdeel."
                         )
 
-            # Als het gebrek niet is toegewezen, voeg het toe aan de overige gebreken
+            # Als de omschrijving niet is toegewezen, geef deze terug als overige omschrijving.
             if paal is None and kesp is None:
-                overige_gebreken.append(gebrek)
+                overige_omschrijvingen.append(omschrijving)
 
-        return overige_gebreken
+        return overige_omschrijvingen
 
     @staticmethod
     def get_for_constructie_naam(rakdeel_id: str, obj_dict: dict[str, list[T]]) -> list[T]:
@@ -343,33 +346,27 @@ class Rakdeel(RakBaseModel):
         # Assign toestandsbepalingen that could not be classified to the rakdeel itself
         self.toestand_onderdelen = rakdeel_toestand_onderdelen
 
-    def assign_overige_gebreken_to_children(self, gebreken: list[Gebrek]) -> None:
-        """Voeg gebreken toe aan het model. Indien mogelijk worden gebreken
-        verdeeld over onderliggende componenten (kespen, palen, etc). Algemene
-        gebreken worden opgeslagen in het Rakdeel model zelf.
+    def assign_overige_gebreken_to_children(self, omschrijvingen: list[GebrekOmschrijving]) -> None:
+        """Assign source descriptions to a child based on their extracted defect types.
 
         Parameters
         ----------
-        gebreken : list[Gebrek]
-            Lijst van gebreken onttrokken uit de gebreken tabel in het duikrapport.
+        omschrijvingen : list[GebrekOmschrijving]
+            Defect source descriptions with completed extraction results.
         """
 
-        for gebrek in gebreken:
-            gebrek_assigned = False
+        bovenbouw_types = (Scheur, ScheurMetselwerk, LokaalVerdwenenMetselwerk, GrondVoerendGat, BuikInWand)
+        for omschrijving in omschrijvingen:
+            if omschrijving.extracted_gebreken is None:
+                raise ValueError(f"Gebrekomschrijving {omschrijving.codering!r} has not been classified yet.")
 
-            # Match gebreken to onderdeel
-            if isinstance(gebrek, (Scheur, ScheurMetselwerk, LokaalVerdwenenMetselwerk)):
-                self.bovenbouw.gebreken.append(gebrek)
-                gebrek_assigned = True
-
-            elif isinstance(gebrek, (GrondVoerendGat, BuikInWand)):
-                self.bovenbouw.gebreken.append(gebrek)
-                gebrek_assigned = True
-
-            elif isinstance(gebrek, OnderloopsheidschermBeschadigd):
+            extracted = omschrijving.extracted_gebreken
+            if extracted and all(isinstance(gebrek, bovenbouw_types) for gebrek in extracted):
+                self.bovenbouw.gebreksomschrijvingen.append(omschrijving)
+            elif extracted and all(isinstance(gebrek, OnderloopsheidschermBeschadigd) for gebrek in extracted):
                 if self.onderbouw.onderloopsheidscherm:
-                    self.onderbouw.onderloopsheidscherm.gebreken.append(gebrek)
-                    gebrek_assigned = True
-
-            if not gebrek_assigned:
-                self.gebreken.append(gebrek)
+                    self.onderbouw.onderloopsheidscherm.gebreksomschrijvingen.append(omschrijving)
+                else:
+                    self.gebreksomschrijvingen.append(omschrijving)
+            else:
+                self.gebreksomschrijvingen.append(omschrijving)

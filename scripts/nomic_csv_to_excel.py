@@ -34,8 +34,8 @@ from tekstherkenning_ark.export_utils import (
     TOESTANDBEPALINGEN_TABLE_NAME,
     remove_unsafe_values_for_excel,
 )
+from tekstherkenning_ark.llm.nomic_classification import classify_gebreken
 from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
-from tekstherkenning_ark.llm.nomic_classification import classify_nomic_defects
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rakdeel import Rakdeel
@@ -71,7 +71,10 @@ def _apply_description(rakdeel: Rakdeel, description: RakdeelOmschrijving) -> No
 
     if _is_empty(rakdeel.onderbouw.materiaal) and description.materiaal_onderbouw is not NietBeschikbaar.LEEG:
         rakdeel.onderbouw.materiaal = description.materiaal_onderbouw
-    if _is_empty(rakdeel.onderbouw.materiaal_fundering) and description.materiaal_fundering is not NietBeschikbaar.LEEG:
+    if (
+        _is_empty(rakdeel.onderbouw.materiaal_fundering)
+        and description.materiaal_fundering is not NietBeschikbaar.LEEG
+    ):
         rakdeel.onderbouw.materiaal_fundering = description.materiaal_fundering
     if _is_empty(rakdeel.bovenbouw.materiaal) and description.materiaal_bovenbouw is not NietBeschikbaar.LEEG:
         rakdeel.bovenbouw.materiaal = description.materiaal_bovenbouw
@@ -109,18 +112,15 @@ async def _expand_rakdeel(rakdeel: Rakdeel) -> None:
 
 
 async def process_rak(rak: Rak) -> None:
-    """Enrich Rakdelen from descriptions and classify generic defects.
+    """Enrich Rakdelen from descriptions and classify defect source descriptions.
 
     Parameters
     ----------
     rak : Rak
         Rak loaded from Nomic CSV files.
     """
-    owners = list(rak._walk_hierarchy())
-    if any(owner.gebreksomschrijvingen for owner in owners) and any(owner.gebreken for owner in owners):
-        raise ValueError("Classified defects already exist; clear them before classifying descriptions again.")
     await asyncio.gather(*(_expand_rakdeel(rakdeel) for rakdeel in rak.rakdelen))
-    await classify_nomic_defects(rak)
+    classify_gebreken(rak)
 
 
 def _resolve_paths(rak_code: str | None, csv_dir: Path | None, output_dir: Path | None) -> tuple[Path, Path | None]:

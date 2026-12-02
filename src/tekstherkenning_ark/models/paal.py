@@ -8,7 +8,7 @@ from pydantic import computed_field
 from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import AansluitingStatus, MateriaalOnderbouw, NietBeschikbaar, SchoorStand
 from tekstherkenning_ark.logger import get_logger
-from tekstherkenning_ark.models.gebrek import Gebrek, Scheefstand, Scheur, ScheurHout
+from tekstherkenning_ark.models.gebrek import Scheefstand, Scheur, ScheurHout
 from tekstherkenning_ark.models.houtmonster import Houtmonster
 from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
@@ -36,7 +36,7 @@ class Paal(RakBaseModel):
         aansluiting_status: Status van de aansluiting paal-kesp of paal-vloer.
         positionering_aansluiting_cm: Positionering van de aansluiting in cm.
         houtmonsters: Lijst van houtmonsters genomen uit deze paal.
-        gebreken: Lijst van gebreken (inherited from RakBaseModel).
+        gebreksomschrijvingen: Lijst van gebrekbeschrijvingen (inherited from RakBaseModel).
         opmerkingen: Eventuele opmerkingen (inherited from RakBaseModel).
 
     Properties (berekend):
@@ -46,9 +46,6 @@ class Paal(RakBaseModel):
         n_scheuren: Aantal scheuren in de paal.
         is_ongewenste_schoorstand: Indicatie of de paal ongewenste (negatieve) schoorstand heeft.
     """
-
-    # Te vinden in de schades en gebreken tabellen van hoofdstuk 5.
-    gebreken: list[Gebrek] = []
 
     # Te vinden in de meettabel funderingspalen, Bijlage 3, kolom 'Paalnummer'.
     paal_nummer: str

@@ -1,10 +1,11 @@
-from tekstherkenning_ark.models.gebrek import Gebrek
+from tekstherkenning_ark.models.bovenbouw import Bovenbouw
+from tekstherkenning_ark.models.gebrek import Scheur
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
+from tekstherkenning_ark.models.kesp import Kesp
+from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat, OnverwachtResultaatType
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rakdeel import Rakdeel
-from tekstherkenning_ark.models.kesp import Kesp
-from tekstherkenning_ark.models.bovenbouw import Bovenbouw
-from tekstherkenning_ark.models.onderbouw import Onderbouw
 
 
 def test_lengte_m_omschrijving(mock_rakdeel: Rakdeel):
@@ -75,7 +76,7 @@ def test_maximaal_aantal_scheuren_per_10_m(mock_rakdeel_with_scheuren: Rakdeel):
 def test_maximaal_aantal_scheuren_per_10_m_geen_scheuren(mock_rakdeel_with_scheuren: Rakdeel):
     """Test maximaal_aantal_scheuren_per_10_m when there are no scheuren."""
     # Remove all scheuren
-    mock_rakdeel_with_scheuren.bovenbouw.gebreken = []
+    mock_rakdeel_with_scheuren.bovenbouw.gebreksomschrijvingen = []
 
     # Should return 0 since there are no scheuren to count
     assert mock_rakdeel_with_scheuren.bovenbouw.maximaal_aantal_scheuren_per_10_m == 0
@@ -84,7 +85,7 @@ def test_maximaal_aantal_scheuren_per_10_m_geen_scheuren(mock_rakdeel_with_scheu
 def test_maximaal_aantal_scheuren_per_10_m_none_afstand(mock_rakdeel_with_scheuren: Rakdeel):
     """Test maximaal_aantal_scheuren_per_10_m when get_consecutive_palen returns OnverwachtResultaat."""
     # Remove hoh_afstand_cm to trigger OnverwachtResultaat in get_consecutive_palen
-    mock_rakdeel_with_scheuren.bovenbouw.gebreken[4] = None
+    mock_rakdeel_with_scheuren.bovenbouw.gebreksomschrijvingen[4].extracted_gebreken = []
 
     result = mock_rakdeel_with_scheuren.bovenbouw.maximaal_aantal_scheuren_per_10_m
 
@@ -424,8 +425,13 @@ def test_vijf_slechte_kespen_naast_elkaar_gebrek(mock_rak_with_gebreken: Rak):
 
     # Maak K3 niet aangetast maar voeg een gebrek toe
     mock_rak_with_gebreken.rakdelen[0].onderbouw.kespen[2].is_aangetast = False
-    mock_rak_with_gebreken.rakdelen[0].onderbouw.kespen[2].gebreken.append(
-        Gebrek(codering="GK1", omschrijving="Beschadigd kesp", figuurnummer="F2")
+    mock_rak_with_gebreken.rakdelen[0].onderbouw.kespen[2].gebreksomschrijvingen.append(
+        GebrekOmschrijving(
+            codering="GK1",
+            omschrijving="Beschadigd kesp",
+            figuurnummer="F2",
+            extracted_gebreken=[Scheur()],
+        )
     )
 
     assert mock_rak_with_gebreken.rakdelen[0].vijf_slechte_kespen_naast_elkaar

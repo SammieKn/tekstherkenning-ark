@@ -246,8 +246,9 @@ Traditionele keyword-matching faalt bij:
 - [LLM Gebrekdetectie Details](docs/llm-gebrektype-detectie.md)
 
 ### Caching en Performance
-- LLM classificaties worden als pickle-bestanden gecached in `data/.cache/`; deze
-  bevatten brontekst en resultaten en moeten daarom beschermd worden.
+- LLM-classificaties worden als JSON-bestanden gecached in `data/.cache/`; deze
+  bevatten prompts, brontekst en resultaten en moeten daarom beschermd worden.
+  Een wijziging van het responseschema of de prompts geeft een nieuwe cachesleutel.
 - Cache management scripts: `clear_llm_cache.py`, `delete_llm_cache.py`
 
 ---

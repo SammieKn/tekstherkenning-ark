@@ -114,11 +114,18 @@ def extract_model_from_text(
     ------
     ValueError
         If the LLM returns no parsed result.
+
+    Notes
+    -----
+    Cache keys include the response schema as well as the model name and prompts,
+    so changing the schema cannot reuse an incompatible cached response.
     """
     response_name = response_format.__name__
+    # Schema changes must invalidate cached outputs even when the response model name is unchanged.
     hash_input = json.dumps(
-        [response_name, system_prompt, omschrijving],
+        [response_name, response_format.model_json_schema(), system_prompt, omschrijving],
         ensure_ascii=False,
+        sort_keys=True,
         separators=(",", ":"),
     )
     hash_key = hashlib.sha256(hash_input.encode("utf-8")).hexdigest()
