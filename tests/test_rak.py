@@ -12,7 +12,9 @@ from tekstherkenning_ark.enums import MateriaalBovenbouw, MateriaalOnderbouw, Ni
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.gebrek import Gebrek, Scheur
 from tekstherkenning_ark.models.houtmonster import Houtmonster
+from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.rak import Rak
+from tekstherkenning_ark.models.rakdeel import Rakdeel
 
 
 def _write_nomic_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, str]]) -> None:
@@ -596,6 +598,19 @@ def test_from_nomic_csvs_requires_non_optional_csv_files(tmp_path: Path):
 
     with pytest.raises(FileNotFoundError, match="kespen.csv"):
         Rak.from_nomic_csvs(tmp_path)
+
+
+def test_model_csv_loaders_return_none_for_missing_optional_files(tmp_path: Path) -> None:
+    """Optional model loaders distinguish absent files from empty tables."""
+    assert Boorweerstandsmeting.from_nomic_csv(tmp_path) is None
+    assert Houtmonster.from_nomic_csv(tmp_path) is None
+    assert NomicRecord.from_nomic_csv(tmp_path, "document.csv") is None
+
+
+def test_model_csv_loader_raises_for_missing_required_file(tmp_path: Path) -> None:
+    """Required model loaders report the missing source file."""
+    with pytest.raises(FileNotFoundError, match="constructieomschrijvingen.csv"):
+        Rakdeel.from_nomic_csv(tmp_path)
 
 
 

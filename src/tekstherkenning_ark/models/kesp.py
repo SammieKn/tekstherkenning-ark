@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 
+from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.logger import get_logger
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 
 logger = get_logger(__name__)
@@ -79,6 +83,23 @@ class Kesp(RakBaseModel):
             rakdeel_id = cls._nomic_text(row["rakdeel_id"])
             grouped.setdefault(rakdeel_id, []).append(kesp)
         return grouped
+
+    @classmethod
+    def from_nomic_csv(cls, csv_dir: Path) -> dict[str, list[Kesp]]:
+        """Load kespen from the Nomic CSV directory.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing the Nomic CSV files.
+
+        Returns
+        -------
+        dict[str, list[Kesp]]
+            Kespen grouped by rakdeel ID.
+        """
+        csv_path = csv_dir / constants.KESP_CSV_FNAME
+        return cls.from_nomic_df(read_nomic_csv(csv_path))
 
     @property
     def identifier(self) -> str:

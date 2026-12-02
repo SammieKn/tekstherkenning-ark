@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 
+from tekstherkenning_ark import constants
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 
 
@@ -74,6 +78,24 @@ class Houtmonster(RakBaseModel):
             key = (cls._nomic_text(row["rakdeel_id"]), houtmonster.paal_nummer)
             grouped.setdefault(key, []).append(houtmonster)
         return grouped
+
+    @classmethod
+    def from_nomic_csv(cls, csv_dir: Path) -> dict[tuple[str, str], list[Houtmonster]] | None:
+        """Load wood samples when their optional Nomic CSV exists.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing the Nomic CSV files.
+
+        Returns
+        -------
+        dict[tuple[str, str], list[Houtmonster]] | None
+            Wood samples grouped by rakdeel and pile, or ``None`` when the CSV is absent.
+        """
+        csv_path = csv_dir / constants.HOUTMONSTER_CSV_FNAME
+        frame = read_nomic_csv(csv_path, optional=True)
+        return cls.from_nomic_df(frame) if frame is not None else None
 
     @property
     def identifier(self) -> str:

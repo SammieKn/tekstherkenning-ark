@@ -1,9 +1,12 @@
+from pathlib import Path
 from typing import Self
 
 import pandas as pd
 from pydantic import BaseModel, computed_field
 
+from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import NietBeschikbaar
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.utils import get_kesp_id, get_paal_id
 
 
@@ -79,3 +82,20 @@ class GebrekOmschrijving(BaseModel, extra="allow"):
             key = (value_as_text(row["rakdeel_id"]).strip(), model_pad, component_id)
             grouped.setdefault(key, []).append(gebrek)
         return grouped
+
+    @classmethod
+    def from_nomic_csv(cls, csv_dir: Path) -> dict[tuple[str, str, str], list[Self]]:
+        """Load defect descriptions from the Nomic CSV directory.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing the Nomic CSV files.
+
+        Returns
+        -------
+        dict[tuple[str, str, str], list[Self]]
+            Defect descriptions grouped by rakdeel, model path, and component ID.
+        """
+        csv_path = csv_dir / constants.GEBREK_OMSCHRIJVING_CSV_FNAME
+        return cls.from_nomic_df(read_nomic_csv(csv_path))

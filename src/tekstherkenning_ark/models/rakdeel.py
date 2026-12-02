@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TypeVar
 
 import pandas as pd
 from pydantic import Field, computed_field
 
+from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
@@ -19,6 +21,7 @@ from tekstherkenning_ark.models.gebrek import (
     ScheurMetselwerk,
 )
 from tekstherkenning_ark.models.kesp import Kesp
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.onderloopsheidscherm import Onderloopsheidscherm
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat, OnverwachtResultaatType
@@ -99,6 +102,23 @@ class Rakdeel(RakBaseModel):
                 )
             )
         return rakdelen
+
+    @classmethod
+    def from_nomic_csv(cls, csv_dir: Path) -> list[Rakdeel]:
+        """Load rakdelen from the Nomic CSV directory.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing the Nomic CSV files.
+
+        Returns
+        -------
+        list[Rakdeel]
+            Rakdelen in source row order.
+        """
+        csv_path = csv_dir / constants.RAKDEEL_CSV_FNAME
+        return cls.from_nomic_df(read_nomic_csv(csv_path))
 
     @property
     def identifier(self) -> str:
@@ -235,7 +255,6 @@ class Rakdeel(RakBaseModel):
         """Classificeer toestandsbepaling direct na initialisatie."""
         if self.toestand_onderdelen:
             self.assign_toestandsbepalingen_to_children()
-
 
     @staticmethod
     def assign_gebreken_to_palen_kespen(

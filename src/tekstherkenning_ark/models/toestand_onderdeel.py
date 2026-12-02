@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from tekstherkenning_ark import constants, utils
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.logger import get_logger
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
 
 logger = get_logger(__name__)
@@ -65,6 +68,23 @@ class ToestandOnderdeel(BaseModel):
             grouped.setdefault(rakdeel_id, []).append(toestand)
         return grouped
 
+    @classmethod
+    def from_nomic_csv(cls, csv_dir: Path) -> dict[str, list[ToestandOnderdeel]]:
+        """Load condition records from the Nomic CSV directory.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing the Nomic CSV files.
+
+        Returns
+        -------
+        dict[str, list[ToestandOnderdeel]]
+            Condition records grouped by rakdeel ID.
+        """
+        csv_path = csv_dir / constants.TOESTAND_ONDERDEEL_CSV_FNAME
+        return cls.from_nomic_df(read_nomic_csv(csv_path))
+
     @model_validator(mode="after")
     def validate_single_classification(self) -> ToestandOnderdeel:
         """Validate that only one classification applies to this constructie_onderdeel."""
@@ -85,7 +105,6 @@ class ToestandOnderdeel(BaseModel):
             )
 
         return self
-
 
     def is_vloer(self) -> bool:
         """Check if this ToestandOnderdeel is classified as a 'vloer' based on its constructie_onderdeel."""

@@ -8,31 +8,20 @@ ROOT_DIR = Path(__file__).parent.parent.parent
 DATA_DIR = ROOT_DIR / "data"
 CACHE_DIR = DATA_DIR / ".cache"
 NOMIC_DIR = DATA_DIR / "nomic"
+RAK_CSV_FNAME = "rakken.csv"
+RAKDEEL_CSV_FNAME = "constructieomschrijvingen.csv"
+PAAL_CSV_FNAME = "palen.csv"
+KESP_CSV_FNAME = "kespen.csv"
+GEBREK_OMSCHRIJVING_CSV_FNAME = "gebrekomschrijvingen.csv"
+TOESTAND_ONDERDEEL_CSV_FNAME = "toestandsbepalingen.csv"
+HOUTMONSTER_CSV_FNAME = "houtmonsters.csv"
+BOORWEERSTANDSMETING_CSV_FNAME = "boorweerstandsmetingen.csv"
+NOMIC_DOCUMENT_CSV_FNAME = "document.csv"
+NOMIC_SAMENVATTING_CSV_FNAME = "samenvatting.csv"
+NOMIC_WIJZIGING_CSV_FNAME = "wijzigingen.csv"
 
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 NOMIC_DIR.mkdir(parents=True, exist_ok=True)
-
-# Class names are strings to keep constants independent from model imports.
-NOMIC_CSV_FILES = {
-    "Rak": "rakken.csv",
-    "Rakdeel": "constructieomschrijvingen.csv",
-    "Paal": "palen.csv",
-    "Kesp": "kespen.csv",
-    "GebrekOmschrijving": "gebrekomschrijvingen.csv",
-    "ToestandOnderdeel": "toestandsbepalingen.csv",
-    "Houtmonster": "houtmonsters.csv",
-    "Boorweerstandsmeting": "boorweerstandsmetingen.csv",
-    "NomicDocument": "document.csv",
-    "NomicSamenvatting": "samenvatting.csv",
-    "NomicWijziging": "wijzigingen.csv",
-}
-OPTIONAL_NOMIC_CSV_CLASSES = {
-    "Houtmonster",
-    "Boorweerstandsmeting",
-    "NomicDocument",
-    "NomicSamenvatting",
-    "NomicWijziging",
-}
 
 NAP_CM_HOOGTE_WATERLIJN = 40
 # Constructieonderdeel mapping

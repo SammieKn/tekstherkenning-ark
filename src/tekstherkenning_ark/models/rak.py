@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 from pydantic import ConfigDict, computed_field
@@ -25,6 +24,7 @@ from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.houtmonster import Houtmonster
 from tekstherkenning_ark.models.kesp import Kesp
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.paal import Paal
@@ -99,50 +99,49 @@ class Rak(RakBaseModel):
         return rakken
 
     @classmethod
+    def from_nomic_csv(cls, csv_dir: Path) -> list[Rak]:
+        """Load Rak records from the Nomic CSV directory.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing the Nomic CSV files.
+
+        Returns
+        -------
+        list[Rak]
+            Rak metadata records in source row order.
+        """
+        csv_path = csv_dir / constants.RAK_CSV_FNAME
+        return cls.from_nomic_df(read_nomic_csv(csv_path))
+
+    @classmethod
     def from_nomic_csvs(cls, csv_dir: Path) -> Rak:
         """Load Nomic tables through their model parsers and assemble one Rak hierarchy."""
 
-        parsers = {
-            "Rak": cls.from_nomic_df,
-            "Rakdeel": Rakdeel.from_nomic_df,
-            "Boorweerstandsmeting": Boorweerstandsmeting.from_nomic_df,
-            "Paal": Paal.from_nomic_df,
-            "Kesp": Kesp.from_nomic_df,
-            "GebrekOmschrijving": GebrekOmschrijving.from_nomic_df,
-            "ToestandOnderdeel": ToestandOnderdeel.from_nomic_df,
-            "Houtmonster": Houtmonster.from_nomic_df,
-            "NomicDocument": NomicRecord.from_nomic_df,
-            "NomicSamenvatting": NomicRecord.from_nomic_df,
-            "NomicWijziging": NomicRecord.from_nomic_df,
-        }
+        rak_objects = cls.from_nomic_csv(csv_dir)
+        rakdelen = Rakdeel.from_nomic_csv(csv_dir)
+        boorweerstandsmetingen = Boorweerstandsmeting.from_nomic_csv(csv_dir)
+        palen_by_id = Paal.from_nomic_csv(csv_dir)
+        kespen_by_id = Kesp.from_nomic_csv(csv_dir)
+        gebrek_omschrijvingen_by_target = GebrekOmschrijving.from_nomic_csv(csv_dir)
+        toestanden_by_id = ToestandOnderdeel.from_nomic_csv(csv_dir)
+        houtmonsters_by_paal = Houtmonster.from_nomic_csv(csv_dir)
+        nomic_document = NomicRecord.from_nomic_csv(csv_dir, constants.NOMIC_DOCUMENT_CSV_FNAME)
+        nomic_samenvattingen = NomicRecord.from_nomic_csv(csv_dir, constants.NOMIC_SAMENVATTING_CSV_FNAME)
+        nomic_wijzigingen = NomicRecord.from_nomic_csv(csv_dir, constants.NOMIC_WIJZIGING_CSV_FNAME)
 
-        # Load all CSV data and parse objects
-        parsed: dict[str, Any] = {}
-        for class_name, file_name in constants.NOMIC_CSV_FILES.items():
-            path = csv_dir / file_name
-            if not path.is_file():
-                if class_name in constants.OPTIONAL_NOMIC_CSV_CLASSES:
-                    frame = pd.DataFrame()
-                else:
-                    raise FileNotFoundError(f"Required Nomic CSV file not found: {path}")
-            else:
-                logger.info(f"Reading {path}")
-                frame = pd.read_csv(path, keep_default_na=False)
-            parsed[class_name] = parsers[class_name](frame)
-
-        rak_objects = parsed["Rak"]
         if len(rak_objects) != 1:
-            rak_path = csv_dir / constants.NOMIC_CSV_FILES["Rak"]
+            rak_path = csv_dir / constants.RAK_CSV_FNAME
             raise ValueError(f"Expected exactly one rak record in {rak_path}")
 
         rak = rak_objects[0]
-        rak.boorweerstandsmetingen = parsed["Boorweerstandsmeting"]
-        rak.nomic_document = parsed["NomicDocument"]
-        rak.nomic_samenvattingen = parsed["NomicSamenvatting"]
-        rak.nomic_wijzigingen = parsed["NomicWijziging"]
+        rak.boorweerstandsmetingen = boorweerstandsmetingen or []
+        rak.nomic_document = nomic_document or []
+        rak.nomic_samenvattingen = nomic_samenvattingen or []
+        rak.nomic_wijzigingen = nomic_wijzigingen or []
         if not rak.raknaam.strip():
-            raise ValueError(f"The raknaam in {csv_dir / constants.NOMIC_CSV_FILES['Rak']} must not be empty")
-        rakdelen: list[Rakdeel] = parsed["Rakdeel"]
+            raise ValueError(f"The raknaam in {csv_dir / constants.RAK_CSV_FNAME} must not be empty")
         rakdeel_by_id = {rakdeel.rakdeel_id: rakdeel for rakdeel in rakdelen}
         if len(rakdeel_by_id) != len(rakdelen):
             raise ValueError("rakdelen.csv contains duplicate rakdeel IDs")
@@ -151,8 +150,6 @@ class Rak(RakBaseModel):
             rakdeel.onderbouw = Onderbouw(palen=[], kespen=[])
         rak.rakdelen = rakdelen
 
-        palen_by_id: dict[str, list[Paal]] = parsed["Paal"]
-        kespen_by_id: dict[str, list[Kesp]] = parsed["Kesp"]
         paal_count = sum(len(palen) for palen in palen_by_id.values())
         kesp_count = sum(len(kespen) for kespen in kespen_by_id.values())
         # if paal_count != sum(len(set(paal.paal_nummer for paal in palen)) for palen in palen_by_id.values()):
@@ -173,15 +170,13 @@ class Rak(RakBaseModel):
         paal_by_key = {
             (rakdeel_id, paal.paal_nummer): paal for rakdeel_id, palen in palen_by_id.items() for paal in palen
         }
-        houtmonsters_by_paal: dict[tuple[str, str], list[Houtmonster]] = parsed["Houtmonster"]
-        for key, houtmonsters in houtmonsters_by_paal.items():
+        for key, houtmonsters in (houtmonsters_by_paal or {}).items():
             paal = paal_by_key.get(key)
             if paal is None:
                 rak.unassigned_houtmonsters.extend(houtmonsters)
             else:
                 paal.houtmonsters.extend(houtmonsters)
 
-        toestanden_by_id: dict[str, list[ToestandOnderdeel]] = parsed["ToestandOnderdeel"]
         for rakdeel_id, toestanden in toestanden_by_id.items():
             rakdeel = rakdeel_by_id.get(rakdeel_id)
             if rakdeel is None:
@@ -190,8 +185,7 @@ class Rak(RakBaseModel):
             rakdeel.toestand_onderdelen.extend(toestanden)
             rakdeel.assign_toestandsbepalingen_to_children()
 
-        omschrijvingen_by_target: dict[tuple[str, str, str], list[GebrekOmschrijving]] = parsed["GebrekOmschrijving"]
-        for (rakdeel_id, model_pad, component_id), omschrijvingen in omschrijvingen_by_target.items():
+        for (rakdeel_id, model_pad, component_id), omschrijvingen in gebrek_omschrijvingen_by_target.items():
             rakdeel = rakdeel_by_id.get(rakdeel_id)
             if rakdeel is None:
                 rak.gebreksomschrijvingen.extend(omschrijvingen)
@@ -416,9 +410,7 @@ class Rak(RakBaseModel):
                     k for k in df_houtmonsters.columns if k not in ["rakdeel_id", "paal_nummer_ref"]
                 ]
                 df_houtmonsters = df_houtmonsters[kolommen]
-                remove_unsafe_values_for_excel(df_houtmonsters).to_excel(
-                    writer, sheet_name="Houtmonsters", index=False
-                )
+                remove_unsafe_values_for_excel(df_houtmonsters).to_excel(writer, sheet_name="Houtmonsters", index=False)
                 sheets_geschreven += 1
 
             # Sheet: Boorweerstandsmetingen
@@ -455,15 +447,13 @@ class Rak(RakBaseModel):
         print(f"Excel geëxporteerd naar: {export_pad}")
         return export_pad
 
-
-
-
     def _get_rak_df(self) -> pd.DataFrame:
         """Genereer een DataFrame tabel met rak data"""
 
         rows = [remove_collection_fields(self.model_dump(mode="python"))]
         rows = remove_onverwacht_resultaat_from_table_rows(rows)
         return pd.DataFrame(rows).replace("\n", " ", regex=True)
+
     def _get_rakdeel_df(self) -> pd.DataFrame:
         """Genereer een DataFrame tabel met rakdeel data"""
 

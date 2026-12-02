@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 from pydantic import computed_field
 
+from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import AansluitingStatus, MateriaalOnderbouw, NietBeschikbaar, SchoorStand
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.gebrek import Gebrek, Scheefstand, Scheur, ScheurHout
 from tekstherkenning_ark.models.houtmonster import Houtmonster
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 
@@ -105,6 +109,23 @@ class Paal(RakBaseModel):
             rakdeel_id = cls._nomic_text(row["rakdeel_id"])
             grouped.setdefault(rakdeel_id, []).append(paal)
         return grouped
+
+    @classmethod
+    def from_nomic_csv(cls, csv_dir: Path) -> dict[str, list[Paal]]:
+        """Load palen from the Nomic CSV directory.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing the Nomic CSV files.
+
+        Returns
+        -------
+        dict[str, list[Paal]]
+            Palen grouped by rakdeel ID.
+        """
+        csv_path = csv_dir / constants.PAAL_CSV_FNAME
+        return cls.from_nomic_df(read_nomic_csv(csv_path))
 
     @property
     def identifier(self) -> str:

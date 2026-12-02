@@ -26,6 +26,11 @@ logger = get_logger(__name__)
 
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
+_PROMPT_DIR = constants.DATA_DIR / "prompts"
+_GEBREK_PROMPT_FILE = _PROMPT_DIR / "gebrek_prompt.md"
+
+GEBREK_PROMPT = _GEBREK_PROMPT_FILE.read_text(encoding="utf-8")
+
 
 def create_azure_client() -> AzureOpenAI:
     """Create an Azure OpenAI client for uncached model requests.
