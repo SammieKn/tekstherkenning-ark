@@ -10,7 +10,8 @@ from pydantic_core.core_schema import ValidationInfo
 
 from tekstherkenning_ark import utils
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.models.gebrek import Gebrek, GebrekOmschrijving
+from tekstherkenning_ark.models.gebrek import Gebrek
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
 from tekstherkenning_ark.models.toestand_onderdeel import ToestandOnderdeel
 

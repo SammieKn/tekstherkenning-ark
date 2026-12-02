@@ -2,7 +2,8 @@
 
 import asyncio
 
-from tekstherkenning_ark.models.gebrek import Gebrek, GebrekOmschrijving
+from tekstherkenning_ark.models.gebrek import Gebrek
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 
 

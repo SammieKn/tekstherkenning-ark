@@ -1,43 +1,14 @@
 from __future__ import annotations
 
-import asyncio
 from typing import Literal
 
-import pandas as pd
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, Field, computed_field
 
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.llm.gebrek_classificatie import (
-    BuikInWandLLM,
-    GebrekTypeDetectieLLM,
-    GrondVoerendGatLLM,
-    LokaalVerdwenenMetselwerkLLM,
-    ScheefstandLLM,
-    ScheurHoutLLM,
-    ScheurLLM,
-    ScheurMetselwerkLLM,
-)
-from tekstherkenning_ark.logger import get_logger
-from tekstherkenning_ark.utils import (
-    clean_string,
-    contains_kesp_id,
-    contains_paal_id,
-    get_kesp_id,
-    get_paal_id,
-    is_algemeen_gebrek,
-)
-
-logger = get_logger(__name__)
 
 
 class Gebrek(BaseModel):
-    """Model voor een gebrek.
-
-    Properties (berekend)
-    ---------------------
-    gebrek_type : str
-        Het type gebrek (klassenaam van het gebrek).
-    """
+    """Model voor een gebrek."""
 
     @computed_field
     @property
@@ -46,111 +17,102 @@ class Gebrek(BaseModel):
 
 
 class Scheur(Gebrek):
-    """Model voor een scheur.
+    """Model voor een scheur."""
 
-    Attributes
-    ----------
-    afstand_van_startrak_m : float | NietBeschikbaar
-        Afstand van het startrak in meters. Te vinden in de omschrijving
-        van de gebrekentabel, bijv. "Op X meter vanaf start rak...".
-    lengte_cm : float | NietBeschikbaar
-        Lengte van de scheur in centimeters. Te vinden in de omschrijving
-        van de gebrekentabel.
-    scheurwijdte_mm : float | NietBeschikbaar
-        Maximale scheurwijdte in millimeters. Te vinden in de omschrijving
-        van de gebrekentabel, vaak als 'SW'.
-    """
-
-    afstand_van_startrak_m: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    lengte_cm: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    scheurwijdte_mm: float | NietBeschikbaar = NietBeschikbaar.LEEG
+    afstand_van_startrak_m: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=(
+            "Afstand van het startrak in meters. Zoek naar 'op X meter vanaf start rak' of 'vanaf startrak'. "
+            "Als een object zoals een brug als referentie wordt genoemd, gebruik dat als startrak."
+        ),
+    )
+    lengte_cm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=(
+            "Lengte van de scheur in centimeters. De maat kan als lengte of hoogte zijn beschreven; "
+            "koppel de juiste dimensie aan de scheur."
+        ),
+    )
+    scheurwijdte_mm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Maximale scheurwijdte in millimeters, vaak aangeduid als 'SW' of 'scheurwijdte'.",
+    )
 
 
 class ScheurMetselwerk(Scheur):
-    """Model voor een scheur in metselwerk.
+    """Model voor een scheur in metselwerk."""
 
-    Attributes
-    ----------
-    afstand_van_waterlijn_cm : float | NietBeschikbaar
-        Afstand van de waterlijn in centimeters.
-    afstand_van_deksloof_cm : float | NietBeschikbaar
-        Afstand van de deksloof in centimeters.
-    is_inprikbaar : bool | NietBeschikbaar
-        Indicatie of de scheur inprikbaar is.
-    orientatie : Literal["verticaal", "horizontaal", "diagonaal"] | NietBeschikbaar
-        Oriëntatie van de scheur.
-    """
-
-    afstand_van_waterlijn_cm: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    afstand_van_deksloof_cm: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    is_inprikbaar: bool | NietBeschikbaar = NietBeschikbaar.LEEG
-    orientatie: Literal["verticaal", "horizontaal", "diagonaal"] | NietBeschikbaar = NietBeschikbaar.LEEG
+    afstand_van_waterlijn_cm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Afstand van de scheur tot de waterlijn in centimeters. Zoek naar 'waterlijn' of 'WL'.",
+    )
+    afstand_van_deksloof_cm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Afstand van de scheur tot de deksloof in centimeters.",
+    )
+    is_inprikbaar: bool | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Of de scheur inprikbaar is. Zoek naar 'inprikbaar' of een expliciete ontkenning daarvan.",
+    )
+    orientatie: Literal["verticaal", "horizontaal", "diagonaal"] | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Oriëntatie van de scheur: verticaal, horizontaal of diagonaal.",
+    )
 
 
 class ScheurHout(Scheur):
-    """Model voor een scheur in hout.
+    """Model voor een scheur in hout, zoals in een paal of kesp."""
 
-    Attributes
-    ----------
-    diepte_cm : float | NietBeschikbaar
-        Diepte van de scheur in centimeters.
-    orientatie : Literal["verticaal", "horizontaal"] | NietBeschikbaar
-        Oriëntatie van de scheur.
-    """
-
-    diepte_cm: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    orientatie: Literal["verticaal", "horizontaal"] | NietBeschikbaar = NietBeschikbaar.LEEG
+    diepte_cm: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Diepte van de scheur in centimeters.",
+    )
+    orientatie: Literal["verticaal", "horizontaal"] | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Oriëntatie van de scheur: verticaal of horizontaal.",
+    )
 
 
 class GrondVoerendGat(Gebrek):
-    """Model voor een grondvoerend gat achter het metselwerk.
+    """Model voor een grondvoerend gat achter het metselwerk."""
 
-    Attributes
-    ----------
-    afstand_van_startrak_m : float | NietBeschikbaar
-        Afstand van het startrak in meters.
-    breedte_cm : int | NietBeschikbaar
-        Breedte van het gat in centimeters.
-    hoogte_cm : int | NietBeschikbaar
-        Hoogte van het gat in centimeters.
-    diepte_cm : int | NietBeschikbaar
-        Diepte van het gat in centimeters.
-    """
-
-    afstand_van_startrak_m: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    breedte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
-    hoogte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
-    diepte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
+    afstand_van_startrak_m: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Afstand van het startrak in meters. Zoek naar 'vanaf start rak' of een afstand in meters.",
+    )
+    breedte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Breedte van het gat in centimeters; kan als 'breedte', 'b' of eerste maat in B x H x D staan.",
+    )
+    hoogte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Hoogte van het gat in centimeters; kan als 'hoogte', 'h' of tweede maat in B x H x D staan.",
+    )
+    diepte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Diepte van het gat in centimeters; kan als 'diepte', 'd' of derde maat in B x H x D staan.",
+    )
 
 
 class BuikInWand(Gebrek):
-    """Model voor een buik in wand.
+    """Model voor een buik of uitbuiging in de wand."""
 
-    Attributes
-    ----------
-    start_buik_van_startrak_m_ingevuld : float | NietBeschikbaar
-        Direct uitgelezen startafstand van het startrak in meters.
-    eind_buik_van_startrak_m_ingevuld : float | NietBeschikbaar
-        Direct uitgelezen eindafstand van het startrak in meters.
-    lengte_buik_m_ingevuld : float | NietBeschikbaar
-        Direct uitgelezen lengte van de buik in meters.
-    uitbuiking_cm : int | NietBeschikbaar
-        Mate van uitbuiging in centimeters. Te vinden in de omschrijving
-        van de gebrekentabel.
-    start_buik_van_startrak_m : float | NietBeschikbaar
-        Afstand van het startrak in meters bij het begin van de buik.
-        Wordt afgeleid als niet direct beschikbaar.
-    eind_buik_van_startrak_m : float | NietBeschikbaar
-        Afstand van het startrak in meters bij het einde van de buik.
-        Wordt afgeleid als niet direct beschikbaar.
-    lengte_buik_m : float | NietBeschikbaar
-        Lengte van de buik in meters. Wordt afgeleid als niet direct beschikbaar.
-    """
-
-    start_buik_van_startrak_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    eind_buik_van_startrak_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    lengte_buik_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    uitbuiking_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
+    start_buik_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Afstand vanaf het startrak in meters waar de buik begint.",
+    )
+    eind_buik_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Afstand vanaf het startrak in meters waar de buik eindigt.",
+    )
+    lengte_buik_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Lengte van de buik in meters.",
+    )
+    uitbuiking_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Mate van uitbuiking in centimeters.",
+    )
 
     @computed_field
     @property
@@ -197,33 +159,24 @@ class BuikInWand(Gebrek):
 
 
 class Scheefstand(Gebrek):
-    """Model voor scheefstand.
+    """Model voor een afwijking van de wand uit de verticale stand."""
 
-    Attributes
-    ----------
-    start_scheefstand_van_startrak_m_ingevuld : float | NietBeschikbaar
-        Direct uitgelezen startafstand van het startrak in meters.
-    eind_scheefstand_van_startrak_m_ingevuld : float | NietBeschikbaar
-        Direct uitgelezen eindafstand van het startrak in meters.
-    lengte_scheefstand_m_ingevuld : float | NietBeschikbaar
-        Direct uitgelezen lengte van de scheefstand in meters.
-    hoek_graden : int | NietBeschikbaar
-        Hoek van de scheefstand in graden. Te vinden in de omschrijving
-        van de gebrekentabel indien vermeld.
-    start_scheefstand_van_startrak_m : float | NietBeschikbaar
-        Afstand van het startrak in meters bij het begin van de scheefstand.
-        Wordt afgeleid als niet direct beschikbaar.
-    eind_scheefstand_van_startrak_m : float | NietBeschikbaar
-        Afstand van het startrak in meters bij het einde van de scheefstand.
-        Wordt afgeleid als niet direct beschikbaar.
-    lengte_scheefstand_m : float | NietBeschikbaar
-        Lengte van de scheefstand in meters. Wordt afgeleid als niet direct beschikbaar.
-    """
-
-    start_scheefstand_van_startrak_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    eind_scheefstand_van_startrak_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    lengte_scheefstand_m_ingevuld: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    hoek_graden: int | NietBeschikbaar = NietBeschikbaar.LEEG
+    start_scheefstand_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Afstand vanaf het startrak in meters waar de scheefstand begint.",
+    )
+    eind_scheefstand_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Afstand vanaf het startrak in meters waar de scheefstand eindigt.",
+    )
+    lengte_scheefstand_m_ingevuld: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Lengte van de scheefstand in meters.",
+    )
+    hoek_graden: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Hoek van de scheefstand in graden, bijvoorbeeld aangeduid met 'hoek' of '°'.",
+    )
 
     @computed_field
     @property
@@ -272,27 +225,39 @@ class Scheefstand(Gebrek):
 
 
 class LokaalVerdwenenMetselwerk(Gebrek):
-    """Model voor lokaal verdwenen metselwerk.
+    """Model voor lokaal ontbrekend, uitgespoeld of beschadigd metselwerk."""
 
-    Attributes
-    ----------
-    afstand_van_startrak_m : float | NietBeschikbaar
-        Afstand van het startrak in meters.
-    breedte_cm : int | NietBeschikbaar
-        Breedte van het verdwenen metselwerk in centimeters.
-    hoogte_cm : int | NietBeschikbaar
-        Hoogte van het verdwenen metselwerk in centimeters.
-    diepte_cm : int | NietBeschikbaar
-        Diepte van het verdwenen metselwerk in centimeters.
-    """
-
-    afstand_van_startrak_m: float | NietBeschikbaar = NietBeschikbaar.LEEG
-    breedte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
-    hoogte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
-    diepte_cm: int | NietBeschikbaar = NietBeschikbaar.LEEG
+    afstand_van_startrak_m: float | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="Afstand van het startrak in meters. Zoek naar 'vanaf start rak' of een afstand in meters.",
+    )
+    breedte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=(
+            "Breedte van het verdwenen metselwerk in centimeters; kan als 'breedte', 'b' of eerste maat "
+            "in B x H x D staan."
+        ),
+    )
+    hoogte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=(
+            "Hoogte van het verdwenen metselwerk in centimeters; kan als 'hoogte', 'h' of tweede maat "
+            "in B x H x D staan."
+        ),
+    )
+    diepte_cm: int | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=(
+            "Diepte van het verdwenen metselwerk in centimeters; kan als 'diepte', 'd' of derde maat "
+            "in B x H x D staan."
+        ),
+    )
 
 
 class OnderloopsheidschermBeschadigd(Gebrek):
-    """Model voor een onderloopsheidscherm."""
+    """Model voor een beschadigd onderloopsheidscherm."""
 
-    is_beschadigd: bool = True
+    is_beschadigd: bool = Field(
+        default=True,
+        description="True omdat dit model uitsluitend staat voor een beschadigd onderloopsheidscherm.",
+    )
