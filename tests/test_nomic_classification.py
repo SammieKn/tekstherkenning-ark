@@ -4,7 +4,8 @@ import pytest
 from pydantic import BaseModel, ValidationError, create_model
 
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.llm import llm_classifier, nomic_classification
+from tekstherkenning_ark import llm_classifier
+from tekstherkenning_ark.models import rak as rak_model
 from tekstherkenning_ark.models.gebrek import Gebrek, GrondVoerendGat, LokaalVerdwenenMetselwerk, Scheur
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving, GebrekVariant
 from tekstherkenning_ark.models.rak import Rak
@@ -67,9 +68,9 @@ def test_classify_gebreken_skips_existing_results_and_processes_pending_serially
         calls.append((response_model, system_prompt, user_prompt))
         return [Scheur(afstand_van_startrak_m=2.0)]
 
-    monkeypatch.setattr(nomic_classification, "extract_list_of_models_from_text", extract)
+    monkeypatch.setattr(rak_model, "extract_list_of_models_from_text", extract)
 
-    nomic_classification.classify_gebreken(rak)
+    rak.classify_gebreken()
 
     assert len(calls) == 2
     assert all(call[0] is Gebrek for call in calls)
@@ -86,11 +87,11 @@ def test_classification_rejects_mismatched_subtype_sets_even_without_pending_des
 ) -> None:
     """Detect an incomplete storage union before classification or an early return."""
     collection = create_model("Collection", items=(list[Scheur | GrondVoerendGat], ...))
-    monkeypatch.setattr(nomic_classification, "_collection_of", lambda _base: collection)
+    monkeypatch.setattr(rak_model, "_collection_of", lambda _base: collection)
     rak = Rak(raknaam="Test", totale_lengte_m=10.0, rakdelen=[])
 
     with pytest.raises(ValueError, match="Gebrek subtype mismatch"):
-        nomic_classification.classify_gebreken(rak)
+        rak.classify_gebreken()
 
 
 def test_classification_detects_missing_storage_subclass(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -100,11 +101,11 @@ def test_classification_detects_missing_storage_subclass(monkeypatch: pytest.Mon
         pass
 
     collection = create_model("Collection", items=(list[Scheur | NieuweGebrek], ...))
-    monkeypatch.setattr(nomic_classification, "_collection_of", lambda _base: collection)
+    monkeypatch.setattr(rak_model, "_collection_of", lambda _base: collection)
     rak = Rak(raknaam="Test", totale_lengte_m=10.0, rakdelen=[])
 
     with pytest.raises(ValueError, match="missing=.*NieuweGebrek"):
-        nomic_classification.classify_gebreken(rak)
+        rak.classify_gebreken()
 
 
 def test_classification_stores_concrete_results_from_list_extraction(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -129,7 +130,7 @@ def test_classification_stores_concrete_results_from_list_extraction(monkeypatch
         )
 
     monkeypatch.setattr(llm_classifier, "extract_model_from_text", fake_extract)
-    nomic_classification.classify_gebreken(rak)
+    rak.classify_gebreken()
 
     assert [type(gebrek) for gebrek in source.extracted_gebreken] == [
         GrondVoerendGat,

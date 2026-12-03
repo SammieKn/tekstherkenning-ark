@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated, get_args, get_origin
 
 import pandas as pd
+from openai import AzureOpenAI
 from pydantic import ConfigDict, computed_field
 
 from tekstherkenning_ark import constants
@@ -18,9 +20,11 @@ from tekstherkenning_ark.export_utils import (
     remove_unsafe_values_for_excel,
     waarde_naar_excel,
 )
+from tekstherkenning_ark.llm_classifier import GEBREK_PROMPT, _collection_of, extract_list_of_models_from_text
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
+from tekstherkenning_ark.models.gebrek import Gebrek
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.houtmonster import Houtmonster
 from tekstherkenning_ark.models.kesp import Kesp
@@ -33,6 +37,33 @@ from tekstherkenning_ark.models.rakdeel import Rakdeel
 from tekstherkenning_ark.models.toestand_onderdeel import ToestandOnderdeel
 
 logger = get_logger(__name__)
+
+
+def _validate_gebrek_subtype_coverage() -> None:
+    """Ensure the extraction response and storage field support the same defect types.
+
+    Raises
+    ------
+    ValueError
+        If the storage union is missing or adds a defect subtype compared with
+        the response model generated from ``Gebrek``.
+    """
+    # Compare class identities so adding a new Gebrek subclass requires updating GebrekVariant.
+    collection_model = _collection_of(Gebrek)
+    collection_items = get_args(collection_model.model_fields["items"].annotation)[0]
+    source_field = GebrekOmschrijving.model_fields["extracted_gebreken"].annotation
+    source_list = next(arg for arg in get_args(source_field) if get_origin(arg) is list)
+    source_items = get_args(source_list)[0]
+
+    # The source annotation wraps the union in Annotated for Pydantic's discriminator.
+    if get_origin(source_items) is Annotated:
+        source_items = get_args(source_items)[0]
+    collection_types = set(get_args(collection_items) or (collection_items,))
+    source_types = set(get_args(source_items) or (source_items,))
+    if collection_types != source_types:
+        missing = sorted(model.__name__ for model in collection_types - source_types)
+        unexpected = sorted(model.__name__ for model in source_types - collection_types)
+        raise ValueError(f"Gebrek subtype mismatch: missing={missing}, unexpected={unexpected}")
 
 
 class Rak(RakBaseModel):
@@ -218,6 +249,42 @@ class Rak(RakBaseModel):
                 logger.warning(f"Unknown model_pad {model_pad!r}; assigned defects to rakdeel {rakdeel_id!r}")
 
         return rak
+
+    def extract_rakdelen_info(self, client: AzureOpenAI | None = None, use_cache: bool = True) -> None:
+        """Extract structured description information for each Rakdeel.
+
+        Parameters
+        ----------
+        client : AzureOpenAI | None, default=None
+            Optional client shared by the Rakdeel extraction requests.
+        use_cache : bool, default=True
+            Whether to reuse cached extractions.
+        """
+        for rakdeel in self.rakdelen:
+            rakdeel.extract_info(client=client, use_cache=use_cache)
+
+    def classify_gebreken(self) -> None:
+        """Classify unprocessed defect descriptions throughout this Rak.
+
+        Raises
+        ------
+        ValueError
+            If the storage union does not cover all concrete Gebrek subtypes.
+        """
+        _validate_gebrek_subtype_coverage()
+        owners = list(self._walk_hierarchy())
+        pending_descriptions = [
+            description
+            for owner in owners
+            for description in owner.gebreksomschrijvingen
+            if description.extracted_gebreken is None
+        ]
+        for description in pending_descriptions:
+            description.extracted_gebreken = extract_list_of_models_from_text(
+                Gebrek,
+                GEBREK_PROMPT,
+                description.omschrijving,
+            )
 
     @property
     def identifier(self) -> str:

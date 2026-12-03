@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -16,7 +15,6 @@ from scripts.nomic_csv_to_excel import (
     process_rak,
 )
 from tekstherkenning_ark.enums import AansluitingStatus, MateriaalBovenbouw, NietBeschikbaar
-from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import Gebrek, ScheurHout
@@ -26,6 +24,7 @@ from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.paal import Paal
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rakdeel import Rakdeel
+from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 
 
 def test_resolve_paths_from_rak_code_uses_nomic_directories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -184,7 +183,6 @@ def test_process_rak_enriches_missing_fields_and_classifies_generic_defects(monk
                 omschrijving="Een scheur.",
                 figuurnummer="2",
                 citaat="Broncitaat",
-                gebrek_type="ScheurHout",
             )
         ],
     )
@@ -197,15 +195,12 @@ def test_process_rak_enriches_missing_fields_and_classifies_generic_defects(monk
     ) -> list[Gebrek]:
         return [ScheurHout()]
 
-    monkeypatch.setattr(
-        RakdeelOmschrijving,
-        "classificeer_omschrijving",
-        AsyncMock(return_value=RakdeelOmschrijving(bouwjaar=2000, lengte_rakdeel=10.5)),
-    )
+    rakdeel_extraction = Mock(return_value=RakdeelInfo(bouwjaar=2000, lengte_rakdeel=10.5))
+    monkeypatch.setattr("tekstherkenning_ark.models.rakdeel.extract_model_from_text", rakdeel_extraction)
     extraction = Mock(side_effect=classify_defect)
-    monkeypatch.setattr("tekstherkenning_ark.llm.nomic_classification.extract_list_of_models_from_text", extraction)
+    monkeypatch.setattr("tekstherkenning_ark.models.rak.extract_list_of_models_from_text", extraction)
 
-    asyncio.run(process_rak(rak))
+    process_rak(rak)
 
     assert rakdeel.bouwjaar == 1990
     assert rakdeel.lengte_m_omschrijving == 10.5
@@ -213,15 +208,15 @@ def test_process_rak_enriches_missing_fields_and_classifies_generic_defects(monk
     assert rakdeel.gebreksomschrijvingen[0].codering == "GB1"
     assert rakdeel.gebreksomschrijvingen[0].figuurnummer == "2"
     assert rakdeel.gebreksomschrijvingen[0].citaat == "Broncitaat"
-    assert rakdeel.gebreksomschrijvingen[0].nomic_gebrek_type == "ScheurHout"
     assert rakdeel.gebreksomschrijvingen[0].omschrijving == "Een scheur."
     assert rakdeel.onderbouw.materiaal is NietBeschikbaar.LEEG
 
-    asyncio.run(process_rak(rak))
+    process_rak(rak)
     extraction.assert_called_once()
-    assert RakdeelOmschrijving.classificeer_omschrijving.call_count == 1
+    assert rakdeel_extraction.call_count == 2
 
     rak.clear_classified_gebreken()
-    asyncio.run(process_rak(rak))
+    process_rak(rak)
+    assert rakdeel_extraction.call_count == 3
     assert len(rakdeel.gebreken) == 1
     assert rakdeel.gebreksomschrijvingen[0].codering == "GB1"

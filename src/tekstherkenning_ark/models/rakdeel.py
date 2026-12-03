@@ -4,10 +4,12 @@ from pathlib import Path
 from typing import TypeVar
 
 import pandas as pd
+from openai import AzureOpenAI
 from pydantic import Field, computed_field
 
 from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import NietBeschikbaar
+from tekstherkenning_ark.llm_classifier import RAKDEEL_PROMPT, extract_model_from_text
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import (
@@ -28,6 +30,7 @@ from tekstherkenning_ark.models.onderloopsheidscherm import Onderloopsheidscherm
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat, OnverwachtResultaatType
 from tekstherkenning_ark.models.paal import Paal
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel, T_Gebrek
+from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 from tekstherkenning_ark.models.toestand_onderdeel import ToestandOnderdeel
 from tekstherkenning_ark.models.vloer import Vloer
 from tekstherkenning_ark.utils import get_kesp_id, get_paal_id
@@ -65,6 +68,8 @@ class Rakdeel(RakBaseModel):
 
     # De constructie omschrijving
     omschrijving: str = ""
+
+    extracted_info: RakdeelInfo | None = None
 
     # Te vinden in paragraaf 5.x, eerste zin.
     lengte_m_omschrijving: float | NietBeschikbaar | None = None
@@ -125,6 +130,30 @@ class Rakdeel(RakBaseModel):
     def identifier(self) -> str:
         """Return a string that uniquely identifies this Rakdeel instance."""
         return str(self.rakdeel_id)
+
+    def extract_info(self, client: AzureOpenAI | None = None, use_cache: bool = True) -> RakdeelInfo:
+        """Extract and store structured information from this Rakdeel's description.
+
+        Parameters
+        ----------
+        client : AzureOpenAI | None, default=None
+            Optional client for uncached model requests.
+        use_cache : bool, default=True
+            Whether to reuse a cached extraction.
+
+        Returns
+        -------
+        RakdeelInfo
+            Extracted information stored on this Rakdeel.
+        """
+        self.extracted_info = extract_model_from_text(
+            RakdeelInfo,
+            RAKDEEL_PROMPT,
+            self.omschrijving,
+            client=client,
+            use_cache=use_cache,
+        )
+        return self.extracted_info
 
     @computed_field
     @property

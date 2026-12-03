@@ -10,7 +10,6 @@ Usage
 from __future__ import annotations
 
 import argparse
-import asyncio
 from pathlib import Path
 
 import pandas as pd
@@ -34,11 +33,10 @@ from tekstherkenning_ark.export_utils import (
     TOESTANDBEPALINGEN_TABLE_NAME,
     remove_unsafe_values_for_excel,
 )
-from tekstherkenning_ark.llm.nomic_classification import classify_gebreken
-from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rakdeel import Rakdeel
+from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 from tekstherkenning_ark.models.vloer import Vloer
 
 logger = get_logger(__name__)
@@ -49,14 +47,14 @@ def _is_empty(value: object) -> bool:
     return value is None or value is NietBeschikbaar.LEEG
 
 
-def _apply_description(rakdeel: Rakdeel, description: RakdeelOmschrijving) -> None:
+def _apply_description(rakdeel: Rakdeel, description: RakdeelInfo) -> None:
     """Fill missing Rakdeel fields from a classified description.
 
     Parameters
     ----------
     rakdeel : Rakdeel
         Rakdeel instance to enrich.
-    description : RakdeelOmschrijving
+    description : RakdeelInfo
         Values extracted from the Rakdeel description.
 
     Notes
@@ -97,30 +95,19 @@ def _apply_description(rakdeel: Rakdeel, description: RakdeelOmschrijving) -> No
             rakdeel.onderbouw.vloer.bovenkant_vloer_cm_tov_nap = vloer_hoogte
 
 
-async def _expand_rakdeel(rakdeel: Rakdeel) -> None:
-    """Classify a Rakdeel description and fill fields not supplied by CSV.
-
-    Parameters
-    ----------
-    rakdeel : Rakdeel
-        Rakdeel to enrich.
-    """
-    if not rakdeel.omschrijving.strip():
-        return
-    description = await RakdeelOmschrijving.classificeer_omschrijving(rakdeel.omschrijving)
-    _apply_description(rakdeel, description)
-
-
-async def process_rak(rak: Rak) -> None:
-    """Enrich Rakdelen from descriptions and classify defect source descriptions.
+def process_rak(rak: Rak) -> None:
+    """Extract Rakdeel information and classify defect source descriptions.
 
     Parameters
     ----------
     rak : Rak
         Rak loaded from Nomic CSV files.
     """
-    await asyncio.gather(*(_expand_rakdeel(rakdeel) for rakdeel in rak.rakdelen))
-    classify_gebreken(rak)
+    rak.extract_rakdelen_info()
+    for rakdeel in rak.rakdelen:
+        if rakdeel.extracted_info is not None:
+            _apply_description(rakdeel, rakdeel.extracted_info)
+    rak.classify_gebreken()
 
 
 def _resolve_paths(rak_code: str | None, csv_dir: Path | None, output_dir: Path | None) -> tuple[Path, Path | None]:
@@ -176,7 +163,7 @@ def _process_and_export_rak(csv_dir: Path, output_dir: Path | None) -> Path:
     logger.info(f"Loaded Rak {rak.raknaam} with {len(rak.rakdelen)} rakdelen")
 
     logger.info("Enriching rakdelen and classifying generic defects")
-    asyncio.run(process_rak(rak))
+    process_rak(rak)
 
     export_path = export_rak_to_excel(rak, output_dir)
     logger.info(f"Processed Rak exported to {export_path}")

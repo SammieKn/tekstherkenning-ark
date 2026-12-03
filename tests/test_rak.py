@@ -17,6 +17,7 @@ from tekstherkenning_ark.models.houtmonster import Houtmonster
 from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rakdeel import Rakdeel
+from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 
 
 def _write_nomic_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, str]]) -> None:
@@ -327,6 +328,28 @@ def _create_nomic_csv_fixture(
         )
 
 
+def test_extract_rakdelen_info_calls_each_rakdeel_with_shared_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Forward extraction settings to every Rakdeel, including one with no description."""
+    rakdelen = [Rakdeel(rakdeel_id="A"), Rakdeel(rakdeel_id="B")]
+    rak = Rak(raknaam="Test", totale_lengte_m=10.0, rakdelen=rakdelen)
+    client = Mock()
+    calls: list[tuple[Rakdeel, object | None, bool]] = []
+
+    def extract_info(
+        rakdeel: Rakdeel,
+        client: object | None = None,
+        use_cache: bool = True,
+    ) -> None:
+        calls.append((rakdeel, client, use_cache))
+
+    monkeypatch.setattr(Rakdeel, "extract_info", extract_info)
+
+    rak.extract_rakdelen_info(client=client, use_cache=False)
+
+    assert [call[0] for call in calls] == rakdelen
+    assert all(call[1] is client and call[2] is False for call in calls)
+
+
 def test_from_nomic_csvs_builds_rak_hierarchy_and_source_descriptions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Load source descriptions and preserve them through classification and export."""
     _create_nomic_csv_fixture(tmp_path, include_houtmonsters=True)
@@ -370,12 +393,10 @@ def test_from_nomic_csvs_builds_rak_hierarchy_and_source_descriptions(tmp_path: 
     assert rak.unassigned_houtmonsters == []
 
     monkeypatch.setattr(
-        "tekstherkenning_ark.llm.nomic_classification.extract_list_of_models_from_text",
+        "tekstherkenning_ark.models.rak.extract_list_of_models_from_text",
         lambda *_args, **_kwargs: [],
     )
-    from tekstherkenning_ark.llm.nomic_classification import classify_gebreken
-
-    classify_gebreken(rak)
+    rak.classify_gebreken()
     restored = Rak.model_validate_json(rak.model_dump_json())
     assert restored.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].citaat == "Een broncitaat."
     assert restored.rakdelen[0].onderbouw.palen[0].gebreksomschrijvingen[0].codering == "TESTRAK/P1.1/GB"
@@ -445,7 +466,11 @@ def test_nomic_cli_loads_and_classifies_before_export(tmp_path: Path, monkeypatc
     _create_nomic_csv_fixture(csv_dir)
 
     monkeypatch.setattr(
-        "tekstherkenning_ark.llm.nomic_classification.extract_list_of_models_from_text",
+        "tekstherkenning_ark.models.rakdeel.extract_model_from_text",
+        lambda *_args, **_kwargs: RakdeelInfo(),
+    )
+    monkeypatch.setattr(
+        "tekstherkenning_ark.models.rak.extract_list_of_models_from_text",
         lambda *_args, **_kwargs: [Scheur()],
     )
     output_path = process_nomic_directory(csv_dir, tmp_path / "exports")
@@ -467,7 +492,11 @@ def test_nomic_cli_does_not_export_on_classification_error(tmp_path: Path, monke
     _create_nomic_csv_fixture(csv_dir)
 
     monkeypatch.setattr(
-        "tekstherkenning_ark.llm.nomic_classification.extract_list_of_models_from_text",
+        "tekstherkenning_ark.models.rakdeel.extract_model_from_text",
+        lambda *_args, **_kwargs: RakdeelInfo(),
+    )
+    monkeypatch.setattr(
+        "tekstherkenning_ark.models.rak.extract_list_of_models_from_text",
         Mock(side_effect=RuntimeError("Classification failed")),
     )
     with pytest.raises(RuntimeError, match="Classification failed"):

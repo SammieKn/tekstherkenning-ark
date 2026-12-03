@@ -14,7 +14,7 @@ from tekstherkenning_ark.models.toestand_onderdeel import ToestandOnderdeel
 
 
 def maak_mock_omschrijving(onderloopsheidscherm: bool | NietBeschikbaar) -> MagicMock:
-    """Maak een mock RakdeelOmschrijving met het opgegeven onderloopsheidscherm veld.
+    """Maak een mock RakdeelInfo met het opgegeven onderloopsheidscherm veld.
 
     Parameters
     ----------
@@ -45,7 +45,7 @@ def maak_toestand_onderdeel(aangetast: bool) -> ToestandOnderdeel:
 # ==============================================================================
 
 
-class TestFromRakdeelOmschrijving:
+class TestFromRakdeelInfo:
     """Tests voor Onderloopsheidscherm.from_rakdeel_omschrijving."""
 
     def test_onderloopsheidscherm_aanwezig(self):
