@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, get_args, get_origin
@@ -25,7 +26,7 @@ from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import Gebrek
-from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving, GebrekVariant
 from tekstherkenning_ark.models.houtmonster import Houtmonster
 from tekstherkenning_ark.models.kesp import Kesp
 from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
@@ -260,8 +261,14 @@ class Rak(RakBaseModel):
         use_cache : bool, default=True
             Whether to reuse cached extractions.
         """
-        for rakdeel in self.rakdelen:
+
+        def extract_info(rakdeel: Rakdeel) -> None:
+            """Extract structured information for one Rakdeel."""
+            logger.info(f"Extracting info for rakdeel {rakdeel.rakdeel_id}")
             rakdeel.extract_info(client=client, use_cache=use_cache)
+
+        with ThreadPoolExecutor(max_workers=constants.MAX_CONCURRENT_THREADS) as executor:
+            list(executor.map(extract_info, self.rakdelen))
 
     def classify_gebreken(self) -> None:
         """Classify unprocessed defect descriptions throughout this Rak.
@@ -279,12 +286,22 @@ class Rak(RakBaseModel):
             for description in owner.gebreksomschrijvingen
             if description.extracted_gebreken is None
         ]
-        for description in pending_descriptions:
-            description.extracted_gebreken = extract_list_of_models_from_text(
+
+        def classify_description(description: GebrekOmschrijving) -> list[GebrekVariant]:
+            """Classify one pending defect description."""
+            logger.info(f"Classifying gebreksomschrijving {description.codering}")
+            return extract_list_of_models_from_text(
                 Gebrek,
                 GEBREK_PROMPT,
-                description.omschrijving,
+                f"Codering: {description.codering}\nOmschrijving: {description.omschrijving}",
             )
+
+        with ThreadPoolExecutor(max_workers=constants.MAX_CONCURRENT_THREADS) as executor:
+            for description, extracted_gebreken in zip(
+                pending_descriptions,
+                executor.map(classify_description, pending_descriptions),
+            ):
+                description.extracted_gebreken = extracted_gebreken
 
     @property
     def identifier(self) -> str:

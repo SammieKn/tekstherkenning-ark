@@ -134,9 +134,7 @@ class BuikInWand(Gebrek):
         if isinstance(self.start_buik_van_startrak_m_ingevuld, float):
             return self.start_buik_van_startrak_m_ingevuld
 
-        if isinstance(self.eind_buik_van_startrak_m_ingevuld, float) and isinstance(
-            self.lengte_buik_m_ingevuld, float
-        ):
+        if isinstance(self.eind_buik_van_startrak_m_ingevuld, float) and isinstance(self.lengte_buik_m_ingevuld, float):
             return self.eind_buik_van_startrak_m_ingevuld - self.lengte_buik_m_ingevuld
 
         return NietBeschikbaar.LEEG
@@ -284,4 +282,13 @@ class OnderloopsheidschermBeschadigd(Gebrek):
     is_beschadigd: bool = Field(
         default=True,
         description="True omdat dit model uitsluitend staat voor een beschadigd onderloopsheidscherm.",
+    )
+
+
+class OnbekendGebrek(Gebrek):
+    """Model voor een beschreven gebrek dat niet bij een bekend gebrekstype past."""
+
+    kind: Literal["OnbekendGebrek"] = Field(default="OnbekendGebrek", description="Het concrete gebrekstype.")
+    reden_onbekend: str = Field(
+        description="Korte uitleg waarom het beschreven gebrek niet bij een van de bekende gebrektypen past."
     )

@@ -9,12 +9,13 @@ from unittest.mock import Mock
 import pytest
 from pydantic import BaseModel, ValidationError, create_model
 
-from tekstherkenning_ark.llm import llm_classifier
+from tekstherkenning_ark import llm_classifier
 from tekstherkenning_ark.models.gebrek import (
     BuikInWand,
     Gebrek,
     GrondVoerendGat,
     LokaalVerdwenenMetselwerk,
+    OnbekendGebrek,
     OnderloopsheidschermBeschadigd,
     Scheefstand,
     Scheur,
@@ -32,6 +33,7 @@ GEBREK_SUBCLASSES = {
     Scheefstand,
     LokaalVerdwenenMetselwerk,
     OnderloopsheidschermBeschadigd,
+    OnbekendGebrek,
 }
 
 
@@ -67,6 +69,7 @@ def test_gebrek_subclass_fields_have_descriptions_and_valid_strict_schema() -> N
     assert len(schema["properties"]["items"]["items"]["anyOf"]) == len(GEBREK_SUBCLASSES)
     for model in subclass_types:
         assert "kind" in schema["$defs"][model.__name__]["required"]
+    assert "reden_onbekend" in schema["$defs"]["OnbekendGebrek"]["required"]
 
 
 def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(
@@ -81,6 +84,7 @@ def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(
             {"kind": "GrondVoerendGat", **values},
             {"kind": "LokaalVerdwenenMetselwerk", **values},
             {"kind": "ScheurHout", "diepte_cm": 9, "orientatie": "verticaal"},
+            {"kind": "OnbekendGebrek", "reden_onbekend": "Geen van de bekende typen past bij de omschrijving."},
         ]
     }
 
@@ -89,7 +93,7 @@ def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(
 
     client = Mock()
     client.responses.parse.side_effect = parse
-    expected_types = [GrondVoerendGat, LokaalVerdwenenMetselwerk, ScheurHout]
+    expected_types = [GrondVoerendGat, LokaalVerdwenenMetselwerk, ScheurHout, OnbekendGebrek]
 
     first = llm_classifier.extract_list_of_models_from_text(Gebrek, "system", "omschrijving", client)
     cached = llm_classifier.extract_list_of_models_from_text(Gebrek, "system", "omschrijving", client)
@@ -101,6 +105,8 @@ def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(
     restored = GebrekOmschrijving.model_validate_json(source.model_dump_json())
     assert [type(item) for item in restored.extracted_gebreken] == expected_types
     assert restored.extracted_gebreken == cached
+    unknown_gebrek = next(item for item in restored.extracted_gebreken if isinstance(item, OnbekendGebrek))
+    assert unknown_gebrek.reden_onbekend == "Geen van de bekende typen past bij de omschrijving."
 
 
 def test_collection_rejects_unknown_kind() -> None:

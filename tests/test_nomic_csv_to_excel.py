@@ -17,7 +17,7 @@ from scripts.nomic_csv_to_excel import (
 from tekstherkenning_ark.enums import AansluitingStatus, MateriaalBovenbouw, NietBeschikbaar
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
-from tekstherkenning_ark.models.gebrek import Gebrek, ScheurHout
+from tekstherkenning_ark.models.gebrek import Gebrek, OnbekendGebrek, Scheur, ScheurHout
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.onderbouw import Onderbouw
@@ -165,6 +165,69 @@ def test_export_rak_to_excel_writes_table_sheets(tmp_path: Path) -> None:
     with pd.ExcelFile(model_excel_path) as workbook:
         assert "Boorweerstandsmetingen" in workbook.sheet_names
         assert "Samenvatting" in workbook.sheet_names
+
+
+def test_export_repeats_each_description_for_its_classified_defects(tmp_path: Path) -> None:
+    """Export one source-description row per classified defect, retaining empty classifications."""
+    rakdeel = Rakdeel(
+        rakdeel_id="Constructie A",
+        bovenbouw=Bovenbouw(
+            gebreksomschrijvingen=[
+                GebrekOmschrijving(
+                    rakdeel_id="Constructie A",
+                    model_pad="bovenbouw",
+                    codering="GB1",
+                    omschrijving="Een scheur en houtschade.",
+                    figuurnummer="2",
+                    extracted_gebreken=[Scheur(), ScheurHout()],
+                ),
+                GebrekOmschrijving(
+                    rakdeel_id="Constructie A",
+                    model_pad="bovenbouw",
+                    codering="GB2",
+                    omschrijving="Geen gebrek gevonden.",
+                    figuurnummer="3",
+                    extracted_gebreken=[],
+                ),
+                GebrekOmschrijving(
+                    rakdeel_id="Constructie A",
+                    model_pad="bovenbouw",
+                    codering="GB3",
+                    omschrijving="Een onbekend gebrek.",
+                    figuurnummer="4",
+                    extracted_gebreken=[
+                        OnbekendGebrek(reden_onbekend="Geen van de bekende gebrektypen past bij de omschrijving.")
+                    ],
+                ),
+            ]
+        ),
+    )
+    rak = Rak(rakdelen=[rakdeel], raknaam="TESTRAK", totale_lengte_m=12.0)
+
+    excel_path = export_rak_to_excel(rak, tmp_path)
+
+    with pd.ExcelFile(excel_path) as workbook:
+        exported_gebreken = pd.read_excel(workbook, sheet_name="gebreken")
+        exported_scheuren = pd.read_excel(workbook, sheet_name="gebreken_Scheur")
+        exported_houtschades = pd.read_excel(workbook, sheet_name="gebreken_ScheurHout")
+        exported_onbekende_gebreken = pd.read_excel(workbook, sheet_name="gebreken_OnbekendGebrek")
+        exported_rakdelen = pd.read_excel(workbook, sheet_name="rakdelen")
+    assert exported_gebreken["codering"].tolist() == ["GB1", "GB1", "GB2", "GB3"]
+    assert exported_gebreken["omschrijving"].tolist() == [
+        "Een scheur en houtschade.",
+        "Een scheur en houtschade.",
+        "Geen gebrek gevonden.",
+        "Een onbekend gebrek.",
+    ]
+    assert exported_gebreken["gebrek_type"].iloc[:2].tolist() == ["Scheur", "ScheurHout"]
+    assert pd.isna(exported_gebreken["gebrek_type"].iloc[2])
+    assert exported_scheuren["omschrijving"].tolist() == ["Een scheur en houtschade."]
+    assert exported_houtschades["omschrijving"].tolist() == ["Een scheur en houtschade."]
+    assert exported_onbekende_gebreken["omschrijving"].tolist() == ["Een onbekend gebrek."]
+    assert exported_onbekende_gebreken["reden_onbekend"].tolist() == [
+        "Geen van de bekende gebrektypen past bij de omschrijving."
+    ]
+    assert exported_rakdelen["rakdeel_id"].tolist() == ["Constructie A"]
 
 
 def test_process_rak_enriches_missing_fields_and_classifies_generic_defects(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,10 +1,12 @@
-"""Tests for serial Nomic defect classification and source-backed results."""
+"""Tests for concurrent Nomic defect classification and source-backed results."""
+
+from threading import Barrier
 
 import pytest
 from pydantic import BaseModel, ValidationError, create_model
 
-from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark import llm_classifier
+from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.models import rak as rak_model
 from tekstherkenning_ark.models.gebrek import Gebrek, GrondVoerendGat, LokaalVerdwenenMetselwerk, Scheur
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving, GebrekVariant
@@ -44,42 +46,64 @@ def test_gebreken_property_flattens_results_and_rejects_unclassified_source() ->
         _ = rakdeel.gebreken
 
 
-def test_classify_gebreken_skips_existing_results_and_processes_pending_serially(
+def test_classify_gebreken_skips_existing_results_and_classifies_pending_concurrently(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Classify pending descriptions in order while preserving any existing result, including an empty one."""
+    """Classify all pending descriptions while preserving existing results, including an empty one."""
     classified_empty = _description("G1", "Geen gebrek.", [])
     classified_result = _description("G2", "Al verwerkt.", [Scheur()])
-    pending = _description("G3", "Eerste nieuwe omschrijving.", None)
-    pending_second = _description("G4", "Tweede nieuwe omschrijving.", None)
+    pending = _description("TESTRAK/P1.1/GB", "Eerste nieuwe omschrijving.", None)
+    pending_second = _description("TESTRAK/K1/GB", "Tweede nieuwe omschrijving.", None)
+    pending_third = _description("G5", "Derde nieuwe omschrijving.", None)
+    pending_fourth = _description("G6", "Vierde nieuwe omschrijving.", None)
     rak = Rak(
         raknaam="Test",
         totale_lengte_m=10.0,
         rakdelen=[],
-        gebreksomschrijvingen=[classified_empty, classified_result, pending, pending_second],
+        gebreksomschrijvingen=[
+            classified_empty,
+            classified_result,
+            pending,
+            pending_second,
+            pending_third,
+            pending_fourth,
+        ],
     )
     calls: list[tuple[type[Gebrek], str, str]] = []
+    logs: list[str] = []
+    concurrent_calls = Barrier(4)
 
     def extract(
         response_model: type[Gebrek],
         system_prompt: str,
         user_prompt: str,
     ) -> list[Gebrek]:
+        concurrent_calls.wait(timeout=2)
         calls.append((response_model, system_prompt, user_prompt))
         return [Scheur(afstand_van_startrak_m=2.0)]
 
     monkeypatch.setattr(rak_model, "extract_list_of_models_from_text", extract)
+    monkeypatch.setattr(rak_model.logger, "info", logs.append)
 
     rak.classify_gebreken()
 
-    assert len(calls) == 2
+    assert len(calls) == 4
     assert all(call[0] is Gebrek for call in calls)
     assert all(call[1].strip() for call in calls)
-    assert [call[2] for call in calls] == ["Eerste nieuwe omschrijving.", "Tweede nieuwe omschrijving."]
+    assert {call[2] for call in calls} == {
+        f"Codering: {description.codering}\nOmschrijving: {description.omschrijving}"
+        for description in (pending, pending_second, pending_third, pending_fourth)
+    }
+    assert set(logs) == {
+        f"Classifying gebreksomschrijving {description.codering}"
+        for description in (pending, pending_second, pending_third, pending_fourth)
+    }
     assert classified_empty.extracted_gebreken == []
     assert classified_result.extracted_gebreken[0].gebrek_type == "Scheur"
     assert isinstance(pending.extracted_gebreken[0], Scheur)
     assert isinstance(pending_second.extracted_gebreken[0], Scheur)
+    assert isinstance(pending_third.extracted_gebreken[0], Scheur)
+    assert isinstance(pending_fourth.extracted_gebreken[0], Scheur)
 
 
 def test_classification_rejects_mismatched_subtype_sets_even_without_pending_descriptions(

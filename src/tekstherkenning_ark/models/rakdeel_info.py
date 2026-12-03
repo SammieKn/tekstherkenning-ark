@@ -19,12 +19,12 @@ class RakdeelInfo(BaseModel):
         gt=1600,
         lt=2200,
         default=NietBeschikbaar.LEEG,
-        description="Bouwjaar van het rakdeel, houd leeg als onbekend.",
+        description="Expliciet genoemd bouwjaar van het rakdeel, houd leeg als onbekend.",
     )
     lengte_rakdeel: float | NietBeschikbaar = Field(
         gt=0.0,
         default=NietBeschikbaar.LEEG,
-        description="Lengte van het rakdeel in meters, houd leeg als onbekend.",
+        description="Expliciet genoemde lengte van het rakdeel in meters, houd leeg als onbekend.",
     )
     materiaal_fundering: MateriaalFundering | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
@@ -74,7 +74,10 @@ class RakdeelInfo(BaseModel):
     afstand_onderzijde_constructie_tot_bovenkant_vloer_cm: float | NietBeschikbaar = Field(
         gt=0.0,
         default=NietBeschikbaar.LEEG,
-        description="Geef de afstand van de bovenkant vloer tot de onderzijde van de constructie in cm. Tel de hoogtes van de constructieonderdelen tussen vloer en onderzijde constructie bij elkaar op.",
+        description=(
+            "Geef de verticale afstand van de bovenkant van de vloer tot de onderzijde van de constructie in cm. "
+            "Tel alleen de genoemde constructiehoogtes tussen deze twee punten op."
+        ),
     )
 
     @property

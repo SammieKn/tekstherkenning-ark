@@ -31,10 +31,12 @@ from tekstherkenning_ark.export_utils import (
     RAK_TABLE_NAME,
     RAKDEEL_TABLE_NAME,
     TOESTANDBEPALINGEN_TABLE_NAME,
+    haal_rakdeel_id_en_model_pad,
     remove_unsafe_values_for_excel,
 )
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.rak import Rak
+from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 from tekstherkenning_ark.models.rakdeel import Rakdeel
 from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 from tekstherkenning_ark.models.vloer import Vloer
@@ -197,15 +199,83 @@ def _get_rak_dataframes(rak: Rak) -> dict[str, pd.DataFrame]:
         KESPEN_TABLE_NAME: rak._get_kespen_df(),
         TOESTANDBEPALINGEN_TABLE_NAME: rak._get_toestandsbepalingen_df(),
         ONVERWACHT_RESULTATEN_TABLE_NAME: rak._get_onverwacht_resultaten_df(),
-        GEBREKEN_TABLE_NAME: rak._get_gebreken_df(),
+        GEBREKEN_TABLE_NAME: _get_gebreken_df(rak),
     }
     dataframes.update(
         {
             f"{GEBREKEN_TABLE_NAME}_{gebrek_type}": dataframe
-            for gebrek_type, dataframe in rak._get_gebreken_per_type_dfs().items()
+            for gebrek_type, dataframe in _get_gebreken_per_type_dfs(rak).items()
         }
     )
     return dataframes
+
+
+def _get_gebreken_rows(rak: Rak) -> list[dict[str, object]]:
+    """Build rows linking each source description to its classified defects.
+
+    Parameters
+    ----------
+    rak : Rak
+        Processed Rak to export.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        Rows containing the source description and one classified defect each.
+    """
+    rows = []
+    pending: list[tuple[RakBaseModel, str]] = [(rak, "")]
+    visited: set[int] = set()
+    while pending:
+        owner, parent_path = pending.pop()
+        if id(owner) in visited:
+            continue
+        owner_path = f"{parent_path}/{owner.identifier}" if parent_path else owner.identifier
+        visited.add(id(owner))
+        rakdeel_id, model_pad = haal_rakdeel_id_en_model_pad(owner_path)
+
+        for description in owner.gebreksomschrijvingen:
+            if description.extracted_gebreken is None:
+                raise ValueError(f"Gebrekomschrijving {description.codering!r} has not been classified yet.")
+            defects = description.extracted_gebreken or [None]
+            source_fields = description.model_dump(mode="python", exclude={"extracted_gebreken", "gebrek_type"})
+            for defect in defects:
+                defect_fields = defect.model_dump(mode="python") if defect is not None else {}
+                defect_fields.pop("gebrek_type", None)
+                rows.append(
+                    {
+                        **source_fields,
+                        "rak_id": rak.raknaam,
+                        "rakdeel_id": rakdeel_id,
+                        "model_pad": model_pad,
+                        "gebrek_type": type(defect).__name__ if defect is not None else None,
+                        **defect_fields,
+                    }
+                )
+
+        pending.extend((child, owner_path) for child in reversed(owner.children))
+
+    return rows
+
+
+def _get_gebreken_df(rak: Rak) -> pd.DataFrame:
+    """Build a dataframe with one row per source description and classified defect."""
+    return pd.DataFrame(_get_gebreken_rows(rak)).replace("\n", " ", regex=True)
+
+
+def _get_gebreken_per_type_dfs(rak: Rak) -> dict[str, pd.DataFrame]:
+    """Build defect-type dataframes while retaining their source descriptions."""
+    rows_by_type: dict[str, list[dict[str, object]]] = {}
+    for row in _get_gebreken_rows(rak):
+        gebrek_type = row["gebrek_type"]
+        if not isinstance(gebrek_type, str):
+            continue
+        type_row = {field: value for field, value in row.items() if field != "gebrek_type"}
+        rows_by_type.setdefault(gebrek_type, []).append(type_row)
+
+    return {
+        gebrek_type: pd.DataFrame(rows).replace("\n", " ", regex=True) for gebrek_type, rows in rows_by_type.items()
+    }
 
 
 def export_rak_to_excel(rak: Rak, output_dir: Path | None) -> Path:

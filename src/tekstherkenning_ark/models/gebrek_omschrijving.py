@@ -10,6 +10,7 @@ from tekstherkenning_ark.models.gebrek import (
     BuikInWand,
     GrondVoerendGat,
     LokaalVerdwenenMetselwerk,
+    OnbekendGebrek,
     OnderloopsheidschermBeschadigd,
     Scheefstand,
     Scheur,
@@ -29,7 +30,8 @@ GebrekVariant = Annotated[
     | BuikInWand
     | Scheefstand
     | LokaalVerdwenenMetselwerk
-    | OnderloopsheidschermBeschadigd,
+    | OnderloopsheidschermBeschadigd
+    | OnbekendGebrek,
     Field(discriminator="kind"),
 ]
 

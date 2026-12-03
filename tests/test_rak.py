@@ -3,6 +3,7 @@
 import csv
 import json
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import Mock
 
 import pandas as pd
@@ -329,25 +330,30 @@ def _create_nomic_csv_fixture(
 
 
 def test_extract_rakdelen_info_calls_each_rakdeel_with_shared_options(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Forward extraction settings to every Rakdeel, including one with no description."""
-    rakdelen = [Rakdeel(rakdeel_id="A"), Rakdeel(rakdeel_id="B")]
+    """Forward extraction settings to every Rakdeel and run four requests concurrently."""
+    rakdelen = [Rakdeel(rakdeel_id=name) for name in ("A", "B", "C", "D")]
     rak = Rak(raknaam="Test", totale_lengte_m=10.0, rakdelen=rakdelen)
     client = Mock()
     calls: list[tuple[Rakdeel, object | None, bool]] = []
+    logs: list[str] = []
+    concurrent_calls = Barrier(4)
 
     def extract_info(
         rakdeel: Rakdeel,
         client: object | None = None,
         use_cache: bool = True,
     ) -> None:
+        concurrent_calls.wait(timeout=2)
         calls.append((rakdeel, client, use_cache))
 
     monkeypatch.setattr(Rakdeel, "extract_info", extract_info)
+    monkeypatch.setattr("tekstherkenning_ark.models.rak.logger.info", logs.append)
 
     rak.extract_rakdelen_info(client=client, use_cache=False)
 
-    assert [call[0] for call in calls] == rakdelen
+    assert {call[0].rakdeel_id for call in calls} == {rakdeel.rakdeel_id for rakdeel in rakdelen}
     assert all(call[1] is client and call[2] is False for call in calls)
+    assert set(logs) == {f"Extracting info for rakdeel {rakdeel.rakdeel_id}" for rakdeel in rakdelen}
 
 
 def test_from_nomic_csvs_builds_rak_hierarchy_and_source_descriptions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
