@@ -510,10 +510,24 @@ def test_nomic_cli_does_not_export_on_classification_error(tmp_path: Path, monke
     assert not (tmp_path / "exports").exists()
 
 
+def _mark_defect_descriptions_classified(rak: Rak) -> None:
+    """Mark source descriptions as classified with no extracted defects.
+
+    Parameters
+    ----------
+    rak : Rak
+        Rak hierarchy whose source descriptions should be marked as classified.
+    """
+    for owner in rak._walk_hierarchy():
+        for description in owner.gebreksomschrijvingen:
+            description.extracted_gebreken = []
+
+
 def test_to_excel_exports_enum_values(tmp_path: Path) -> None:
     """Write enum values rather than enum member names to Excel."""
     _create_nomic_csv_fixture(tmp_path)
     rak = Rak.from_nomic_csvs(tmp_path)
+    _mark_defect_descriptions_classified(rak)
     rak.rakdelen[0].bovenbouw.materiaal = MateriaalBovenbouw.METSELWERK
     rak.rakdelen[0].onderbouw.materiaal = MateriaalOnderbouw.HOUT
 
@@ -586,6 +600,7 @@ def test_from_nomic_csvs_loads_and_exports_auxiliary_tables(tmp_path: Path):
     )
 
     rak = Rak.from_nomic_csvs(tmp_path)
+    _mark_defect_descriptions_classified(rak)
 
     assert rak.nomic_document[0].rapportnaam == "Inspectie"
     assert rak.nomic_samenvattingen[0].toelichting == "1 document-rij."
@@ -654,25 +669,21 @@ def test_model_csv_loader_raises_for_missing_required_file(tmp_path: Path) -> No
 
 
 class TestRakToJson:
-    def test_mock_rak_scheuren_to_json(self, mock_rak_with_scheuren: Rak, mock_rak_with_scheuren_json: str):
-        """Test that a mock Rak with scheuren can be serialized to JSON."""
+    def test_mock_rak_scheuren_to_json(self, mock_rak_with_scheuren: Rak):
+        """Round-trip source descriptions and extracted defects through JSON."""
         json_str = mock_rak_with_scheuren.model_dump_json(indent=2)
-
-        # Uncomment these line to update the expected JSON file with the current output
-        # (useful when intentionally changing the model structure or test data)
-
-        # from tests.conftest import TEST_DATA_DIR
-        # (TEST_DATA_DIR / "mock_rak_with_scheuren.json").write_text(json_str, encoding="utf-8")
-
-        expected_dict = json.loads(mock_rak_with_scheuren_json)
         actual_dict = json.loads(json_str)
+        serialized_descriptions = actual_dict["rakdelen"][0]["bovenbouw"]["gebreksomschrijvingen"]
+        serialized_defect_kinds = [
+            defect["kind"] for description in serialized_descriptions for defect in description["extracted_gebreken"]
+        ]
+        expected_defect_kinds = [
+            type(defect).__name__ for defect in mock_rak_with_scheuren.rakdelen[0].bovenbouw.gebreken
+        ]
+        restored = Rak.model_validate_json(json_str)
 
-        assert (
-            actual_dict["rakdelen"][0]["bovenbouw"]["gebreken"]
-            == expected_dict["rakdelen"][0]["bovenbouw"]["gebreken"]
-        ), "Gebreken in bovenbouw komen niet overeen"
-
-        assert actual_dict["rakdelen"][0]["alle_gebreken"] == expected_dict["rakdelen"][0]["alle_gebreken"]
+        assert serialized_defect_kinds == expected_defect_kinds
+        assert restored.alle_gebreken == mock_rak_with_scheuren.alle_gebreken
 
     @pytest.mark.parametrize(
         "gebrek_class",
