@@ -72,8 +72,10 @@ def extract_list_of_models_from_text(
     omschrijving: str,
     client: AzureOpenAI | None = None,
     use_cache: bool = True,
-):
+) -> list[ResponseModel]:
+    """Extract a list of models from text. The function returns a list of instances of subclasses of `parent_class`.
 
+    E.g., when passing `Gebrek` as parent_class, returns list of `ScheurHout`, `BuikInWand`, etc."""
     CollectionModel = _collection_of(parent_class)
     collection = extract_model_from_text(CollectionModel, system_prompt, omschrijving, client, use_cache)
     return collection.items
