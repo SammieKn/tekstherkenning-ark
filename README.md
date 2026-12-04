@@ -42,9 +42,9 @@ AZURE_OPENAI_API_VERSION=2025-04-01-preview
 Om nomic CSV's om te zetten naar een excel met gestructuureerde tabellen en geclassificeerde constructieomschrijvingen en gebreken, draaie het `nomic_csv_to_excel` script:
 
 1. Zet je Nomic csvs in de map `data/nomic/csv`, met de rakcode als mapnaam voor de specifieke rakken (e.g. `data/nomic/csv/AMS0601`)
-2. Draai `python scripts/nomic_csv_to_excel --rakcode AMS0601` of voor alle rakken in de csv map `python scripts/nomic_csv_to_excel --all`. Hiervoor moet je `.env` goed zijn ingesteld.
+2. Draai `uv run scripts/nomic_csv_to_excel.py --rakcode AMS0601` of voor alle rakken in de csv map `uv run scripts/nomic_csv_to_excel.py --all`. Hiervoor moet je `.env` goed zijn ingesteld.
 3. Dit levert één excel per rak op in `data/nomic/processed`
-4. Om alle losse Excel bestanden samen te voegen tot één bestand, draai `python scripts/aggregate_processed_excels.py`. Dit plaatst een geaggregeerd excel bestand `alle_rakken.xlsx` in de `processed` map.
+4. Om alle losse Excel bestanden samen te voegen tot één bestand, draai `uv run scripts/aggregate_processed_excels.py`. Dit plaatst een geaggregeerd excel bestand `alle_rakken.xlsx` in de `processed` map.
 
 ### Command-line interface
 
