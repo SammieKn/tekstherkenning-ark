@@ -16,6 +16,7 @@ from tekstherkenning_ark.models.gebrek import (
     Scheur,
     ScheurHout,
     ScheurMetselwerk,
+    VloerBeschadigd,
 )
 from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.utils import get_kesp_id, get_paal_id
@@ -31,6 +32,7 @@ GebrekVariant = Annotated[
     | Scheefstand
     | LokaalVerdwenenMetselwerk
     | OnderloopsheidschermBeschadigd
+    | VloerBeschadigd
     | OnbekendGebrek,
     Field(discriminator="kind"),
 ]

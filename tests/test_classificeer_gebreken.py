@@ -14,7 +14,7 @@ from openpyxl import Workbook, load_workbook
 from scripts import classificeer_gebreken
 from tekstherkenning_ark import constants
 from tekstherkenning_ark.llm_classifier import GEBREK_PROMPT
-from tekstherkenning_ark.models.gebrek import Gebrek, GrondVoerendGat, ScheurMetselwerk
+from tekstherkenning_ark.models.gebrek import Gebrek, GrondVoerendGat, ScheurMetselwerk, VloerBeschadigd
 
 
 @pytest.mark.parametrize("extension", ["csv", "xlsx"])
@@ -95,6 +95,23 @@ def test_classification_runs_concurrently_preserving_order_and_reusing_duplicate
     assert len(calls) == 2
     assert [row["bron"] for row in rows] == ["A", "B", "C"]
     assert [row["lengte_cm"] for row in rows] == [10, 20, 10]
+
+
+def test_cli_exports_classified_floor_damage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Export a floor defect in the combined and type-specific sheets."""
+    input_path = tmp_path / "bron.csv"
+    output_path = tmp_path / "uitvoer.xlsx"
+    pd.DataFrame([{"codering": "GB1", "omschrijving": "Houten vloer gescheurd."}]).to_csv(input_path, index=False)
+    monkeypatch.setattr(classificeer_gebreken, "extract_list_of_models_from_text", lambda *_args: [VloerBeschadigd()])
+
+    classificeer_gebreken.export_classifications(input_path, output_path)
+
+    with pd.ExcelFile(output_path) as workbook:
+        combined = pd.read_excel(workbook, sheet_name="gebreken")
+        floor_rows = pd.read_excel(workbook, sheet_name="gebreken_VloerBeschadigd")
+    assert combined["gebrek_type"].tolist() == ["VloerBeschadigd"]
+    assert floor_rows["omschrijving"].tolist() == ["Houten vloer gescheurd."]
+    assert floor_rows["is_beschadigd"].tolist() == [True]
 
 
 def test_excel_sheet_selection_and_conflicting_source_columns_are_preserved(

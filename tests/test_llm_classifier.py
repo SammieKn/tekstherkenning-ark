@@ -22,6 +22,7 @@ from tekstherkenning_ark.models.gebrek import (
     Scheur,
     ScheurHout,
     ScheurMetselwerk,
+    VloerBeschadigd,
 )
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 
@@ -34,6 +35,7 @@ GEBREK_SUBCLASSES = {
     Scheefstand,
     LokaalVerdwenenMetselwerk,
     OnderloopsheidschermBeschadigd,
+    VloerBeschadigd,
     OnbekendGebrek,
 }
 
@@ -126,6 +128,67 @@ def test_single_location_object_id_leaves_end_empty() -> None:
     assert collection.items[0].eind_object_id == NietBeschikbaar.LEEG
 
 
+@pytest.mark.parametrize(
+    "model",
+    [Scheur, ScheurMetselwerk, ScheurHout, GrondVoerendGat, BuikInWand, Scheefstand, LokaalVerdwenenMetselwerk],
+)
+def test_end_only_object_id_survives_extraction_and_source_json(model: type[Gebrek]) -> None:
+    """Keep an explicitly identified endpoint without inventing a start."""
+    collection_model = llm_classifier._collection_of(Gebrek)
+    collection = collection_model.model_validate({"items": [{"kind": model.__name__, "eind_object_id": "P1.12"}]})
+    source = GebrekOmschrijving(
+        codering="G1",
+        omschrijving="Gebrek tot P1.12.",
+        figuurnummer="",
+        extracted_gebreken=collection.items,
+    )
+    restored = GebrekOmschrijving.model_validate_json(source.model_dump_json())
+    defect = restored.extracted_gebreken[0]
+
+    assert defect.start_object_id == NietBeschikbaar.LEEG
+    assert defect.eind_object_id == "P1.12"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("", NietBeschikbaar.LEEG),
+        ("NVT", NietBeschikbaar.NIET_VAN_TOEPASSING),
+        ("NM", NietBeschikbaar.NIET_MEETBAAR),
+        ("P1.12", "P1.12"),
+    ],
+)
+@pytest.mark.parametrize(
+    "model",
+    [Scheur, ScheurMetselwerk, ScheurHout, GrondVoerendGat, BuikInWand, Scheefstand, LokaalVerdwenenMetselwerk],
+)
+def test_location_object_id_values_survive_json_round_trip(
+    model: type[Gebrek], value: str, expected: str | NietBeschikbaar
+) -> None:
+    """Keep reserved object-ID values as enums and actual identifiers as strings."""
+    collection_model = llm_classifier._collection_of(Gebrek)
+    collection = collection_model.model_validate(
+        {"items": [{"kind": model.__name__, "start_object_id": value, "eind_object_id": value}]}
+    )
+    assert collection.items[0].start_object_id == expected
+    assert collection.items[0].eind_object_id == expected
+    assert type(collection.items[0].start_object_id) is type(expected)
+    assert type(collection.items[0].eind_object_id) is type(expected)
+    source = GebrekOmschrijving(
+        codering="G1",
+        omschrijving="Gebrek met objectlocatie.",
+        figuurnummer="",
+        extracted_gebreken=collection.items,
+    )
+    restored = GebrekOmschrijving.model_validate_json(source.model_dump_json())
+    defect = restored.extracted_gebreken[0]
+
+    assert defect.start_object_id == expected
+    assert defect.eind_object_id == expected
+    assert type(defect.start_object_id) is type(expected)
+    assert type(defect.eind_object_id) is type(expected)
+
+
 def test_location_object_ids_and_defect_descriptions_are_in_response_schema() -> None:
     """Expose location fields and updated defect definitions to the LLM."""
     from openai.lib._pydantic import to_strict_json_schema
@@ -134,11 +197,33 @@ def test_location_object_ids_and_defect_descriptions_are_in_response_schema() ->
     for model in (ScheurMetselwerk, ScheurHout, GrondVoerendGat, BuikInWand, Scheefstand, LokaalVerdwenenMetselwerk):
         properties = schema["$defs"][model.__name__]["properties"]
         assert properties["start_object_id"]["description"]
-        assert properties["eind_object_id"]["description"]
+        assert "één object-ID" in properties["eind_object_id"]["description"]
+        assert "expliciet het eindpunt" in properties["eind_object_id"]["description"]
         assert "eind_object_id" in schema["$defs"][model.__name__]["required"]
 
-    assert "vloer" in schema["$defs"]["ScheurHout"]["description"]
+    assert "paal of kesp" in schema["$defs"]["ScheurHout"]["description"]
+    assert "vloer" in schema["$defs"]["VloerBeschadigd"]["description"]
     assert "betonnen wand" in schema["$defs"]["GrondVoerendGat"]["description"]
+
+
+def test_damage_guidance_is_sent_with_response_schema(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Send the classification and endpoint rules to the structured-output request."""
+    monkeypatch.setattr(llm_classifier.constants, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("AZURE_MODEL_NAME", "test-model")
+    client = Mock()
+    client.responses.parse.side_effect = lambda **kwargs: SimpleNamespace(
+        output_parsed=kwargs["text_format"].model_validate({"items": []})
+    )
+
+    llm_classifier.extract_list_of_models_from_text(Gebrek, llm_classifier.GEBREK_PROMPT, "Omschrijving", client)
+
+    request = client.responses.parse.call_args.kwargs
+    prompt = request["input"][0]["content"]
+    assert "zonder aanwijzing voor een scheur" in prompt
+    assert "het constructieonderdeel niet is vermeld" in prompt
+    assert 'bijvoorbeeld "tot P1.12", vul alleen `eind_object_id` in' in prompt
+    schema = request["text_format"].model_json_schema()
+    assert "expliciet het eindpunt" in schema["$defs"]["Scheur"]["properties"]["eind_object_id"]["description"]
 
 
 def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(
@@ -153,6 +238,7 @@ def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(
             {"kind": "GrondVoerendGat", **values},
             {"kind": "LokaalVerdwenenMetselwerk", **values},
             {"kind": "ScheurHout", "diepte_cm": 9, "orientatie": "verticaal"},
+            {"kind": "VloerBeschadigd", "is_beschadigd": True},
             {"kind": "OnbekendGebrek", "reden_onbekend": "Geen van de bekende typen past bij de omschrijving."},
         ]
     }
@@ -162,7 +248,7 @@ def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(
 
     client = Mock()
     client.responses.parse.side_effect = parse
-    expected_types = [GrondVoerendGat, LokaalVerdwenenMetselwerk, ScheurHout, OnbekendGebrek]
+    expected_types = [GrondVoerendGat, LokaalVerdwenenMetselwerk, ScheurHout, VloerBeschadigd, OnbekendGebrek]
 
     first = llm_classifier.extract_list_of_models_from_text(Gebrek, "system", "omschrijving", client)
     cached = llm_classifier.extract_list_of_models_from_text(Gebrek, "system", "omschrijving", client)

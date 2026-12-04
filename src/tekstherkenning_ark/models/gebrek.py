@@ -2,13 +2,32 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, field_validator
 
 from tekstherkenning_ark.enums import NietBeschikbaar
 
 
 class Gebrek(BaseModel):
     """Model voor een gebrek."""
+
+    @field_validator("start_object_id", "eind_object_id", mode="before", check_fields=False)
+    @classmethod
+    def _parse_object_id(cls, value: object) -> object:
+        """Parse reserved object-ID values as NietBeschikbaar.
+
+        Parameters
+        ----------
+        value : object
+            The input object identifier.
+
+        Returns
+        -------
+        object
+            The corresponding NietBeschikbaar value or the original input.
+        """
+        if isinstance(value, str) and value in {member.value for member in NietBeschikbaar}:
+            return NietBeschikbaar(value)
+        return value
 
     @computed_field
     @property
@@ -38,7 +57,7 @@ class Scheur(Gebrek):
         default=NietBeschikbaar.LEEG,
         description=(
             "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
-            "Als slechts één object-ID wordt genoemd, laat dit veld leeg."
+            "Vul dit veld ook in als slechts één object-ID wordt genoemd en dit expliciet het eindpunt is."
         ),
     )
     lengte_cm: float | NietBeschikbaar = Field(
@@ -78,7 +97,7 @@ class ScheurMetselwerk(Scheur):
 
 
 class ScheurHout(Scheur):
-    """Een scheur in hout, zoals in een paal, kesp of vloer van een kademuur."""
+    """Een scheur in een houten paal of kesp van een kademuur."""
 
     kind: Literal["ScheurHout"] = Field(default="ScheurHout", description="Het concrete gebrekstype.")
 
@@ -113,7 +132,7 @@ class GrondVoerendGat(Gebrek):
         default=NietBeschikbaar.LEEG,
         description=(
             "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
-            "Als slechts één object-ID wordt genoemd, laat dit veld leeg."
+            "Vul dit veld ook in als slechts één object-ID wordt genoemd en dit expliciet het eindpunt is."
         ),
     )
     breedte_cm: int | NietBeschikbaar = Field(
@@ -131,7 +150,7 @@ class GrondVoerendGat(Gebrek):
 
 
 class BuikInWand(Gebrek):
-    """Een plaatselijke buik of uitbuiging van de kademuur."""
+    """Een plaatselijke uitbuiging van de kademuur uit het wandvlak naar het water."""
 
     kind: Literal["BuikInWand"] = Field(default="BuikInWand", description="Het concrete gebrekstype.")
 
@@ -151,7 +170,7 @@ class BuikInWand(Gebrek):
         default=NietBeschikbaar.LEEG,
         description=(
             "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
-            "Als slechts één object-ID wordt genoemd, laat dit veld leeg."
+            "Vul dit veld ook in als slechts één object-ID wordt genoemd en dit expliciet het eindpunt is."
         ),
     )
     lengte_buik_m_ingevuld: float | NietBeschikbaar = Field(
@@ -230,7 +249,7 @@ class Scheefstand(Gebrek):
         default=NietBeschikbaar.LEEG,
         description=(
             "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
-            "Als slechts één object-ID wordt genoemd, laat dit veld leeg."
+            "Vul dit veld ook in als slechts één object-ID wordt genoemd en dit expliciet het eindpunt is."
         ),
     )
     lengte_scheefstand_m_ingevuld: float | NietBeschikbaar = Field(
@@ -289,7 +308,7 @@ class Scheefstand(Gebrek):
 
 
 class LokaalVerdwenenMetselwerk(Gebrek):
-    """Metselwerk dat lokaal ontbreekt, is uitgebroken, uitgespoeld of beschadigd."""
+    """Metselwerk dat plaatselijk ontbreekt, bijvoorbeeld doordat het is uitgebroken of uitgespoeld."""
 
     kind: Literal["LokaalVerdwenenMetselwerk"] = Field(
         default="LokaalVerdwenenMetselwerk", description="Het concrete gebrekstype."
@@ -307,7 +326,7 @@ class LokaalVerdwenenMetselwerk(Gebrek):
         default=NietBeschikbaar.LEEG,
         description=(
             "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
-            "Als slechts één object-ID wordt genoemd, laat dit veld leeg."
+            "Vul dit veld ook in als slechts één object-ID wordt genoemd en dit expliciet het eindpunt is."
         ),
     )
     breedte_cm: int | NietBeschikbaar = Field(
@@ -343,6 +362,17 @@ class OnderloopsheidschermBeschadigd(Gebrek):
     is_beschadigd: bool = Field(
         default=True,
         description="True omdat dit model uitsluitend staat voor een beschadigd onderloopsheidscherm.",
+    )
+
+
+class VloerBeschadigd(Gebrek):
+    """Een beschadigde vloer van de kademuur."""
+
+    kind: Literal["VloerBeschadigd"] = Field(default="VloerBeschadigd", description="Het concrete gebrekstype.")
+
+    is_beschadigd: bool = Field(
+        default=True,
+        description="True omdat dit model uitsluitend staat voor een beschadigde vloer.",
     )
 
 

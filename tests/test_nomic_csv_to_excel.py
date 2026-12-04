@@ -17,7 +17,7 @@ from scripts.nomic_csv_to_excel import (
 from tekstherkenning_ark.enums import AansluitingStatus, MateriaalBovenbouw, NietBeschikbaar
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
-from tekstherkenning_ark.models.gebrek import Gebrek, OnbekendGebrek, Scheur, ScheurHout
+from tekstherkenning_ark.models.gebrek import Gebrek, OnbekendGebrek, Scheur, ScheurHout, VloerBeschadigd
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.onderbouw import Onderbouw
@@ -228,6 +228,34 @@ def test_export_repeats_each_description_for_its_classified_defects(tmp_path: Pa
         "Geen van de bekende gebrektypen past bij de omschrijving."
     ]
     assert exported_rakdelen["rakdeel_id"].tolist() == ["Constructie A"]
+
+
+def test_export_floor_damage_once_with_original_rakdeel_source(tmp_path: Path) -> None:
+    """Keep mixed source defects at their original path in both Rak export formats."""
+    rakdeel = Rakdeel(
+        rakdeel_id="A",
+        gebreksomschrijvingen=[
+            GebrekOmschrijving(
+                codering="GB1",
+                omschrijving="Vloerschade en een scheur.",
+                figuurnummer="",
+                extracted_gebreken=[VloerBeschadigd(), Scheur()],
+            )
+        ],
+    )
+    rak = Rak(rakdelen=[rakdeel], raknaam="TESTRAK", totale_lengte_m=12.0)
+
+    nomic_path = export_rak_to_excel(rak, tmp_path)
+    with pd.ExcelFile(nomic_path) as workbook:
+        rows = pd.read_excel(workbook, sheet_name="gebreken")
+        floor_rows = pd.read_excel(workbook, sheet_name="gebreken_VloerBeschadigd")
+    assert rows["gebrek_type"].tolist() == ["VloerBeschadigd", "Scheur"]
+    assert floor_rows["codering"].tolist() == ["GB1"]
+    assert floor_rows["model_pad"].tolist() == ["rakdeel"]
+    model_path = rak.to_excel(tmp_path)
+    floor_rows = pd.read_excel(model_path, sheet_name="Gebreken_VloerBeschadigd")
+    assert len(floor_rows) == 1
+    assert floor_rows.loc[0, "rakdeel_id"] == "TESTRAK/A"
 
 
 def test_process_rak_enriches_missing_fields_and_classifies_generic_defects(monkeypatch: pytest.MonkeyPatch) -> None:

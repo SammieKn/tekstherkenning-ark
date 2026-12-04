@@ -246,6 +246,7 @@ graph TD
 - **BuikInWand** - Uitbuiging/convexe vervorming
 - **Scheefstand** - Afwijking van verticale stand
 - **OnderloopsheidschermBeschadigd** - Schade aan onderloopsheidscherm
+- **VloerBeschadigd** - Schade aan de vloer, inclusief scheuren in een houten vloer
 
 Zie [docs/datamodel.mermaid](docs/datamodel.mermaid) voor het volledige UML class diagram.
 
