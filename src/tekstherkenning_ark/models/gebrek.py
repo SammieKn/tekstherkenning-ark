@@ -19,7 +19,7 @@ class Gebrek(BaseModel):
 # Every concrete defect model declares its own literal `kind`; Pydantic uses it
 # to distinguish subclasses when validating the union in GebrekOmschrijving.
 class Scheur(Gebrek):
-    """Model voor een scheur."""
+    """Een scheur, barst of spleet."""
 
     kind: Literal["Scheur"] = Field(default="Scheur", description="Het concrete gebrekstype.")
 
@@ -131,7 +131,7 @@ class GrondVoerendGat(Gebrek):
 
 
 class BuikInWand(Gebrek):
-    """Model voor een buik of uitbuiging in de wand."""
+    """Een plaatselijke buik of uitbuiging van de kademuur."""
 
     kind: Literal["BuikInWand"] = Field(default="BuikInWand", description="Het concrete gebrekstype.")
 
@@ -210,7 +210,7 @@ class BuikInWand(Gebrek):
 
 
 class Scheefstand(Gebrek):
-    """Model voor een afwijking van de wand uit de verticale stand."""
+    """Een afwijking van de wand uit de verticale stand."""
 
     kind: Literal["Scheefstand"] = Field(default="Scheefstand", description="Het concrete gebrekstype.")
 
@@ -289,7 +289,7 @@ class Scheefstand(Gebrek):
 
 
 class LokaalVerdwenenMetselwerk(Gebrek):
-    """Model voor lokaal ontbrekend, uitgespoeld of beschadigd metselwerk."""
+    """Metselwerk dat lokaal ontbreekt, is uitgebroken, uitgespoeld of beschadigd."""
 
     kind: Literal["LokaalVerdwenenMetselwerk"] = Field(
         default="LokaalVerdwenenMetselwerk", description="Het concrete gebrekstype."
@@ -334,7 +334,7 @@ class LokaalVerdwenenMetselwerk(Gebrek):
 
 
 class OnderloopsheidschermBeschadigd(Gebrek):
-    """Model voor een beschadigd onderloopsheidscherm."""
+    """Een beschadigd onderloopsheidscherm."""
 
     kind: Literal["OnderloopsheidschermBeschadigd"] = Field(
         default="OnderloopsheidschermBeschadigd", description="Het concrete gebrekstype."
@@ -347,7 +347,7 @@ class OnderloopsheidschermBeschadigd(Gebrek):
 
 
 class OnbekendGebrek(Gebrek):
-    """Model voor een beschreven gebrek dat niet bij een bekend gebrekstype past."""
+    """Een beschreven gebrek dat niet bij een bekend gebrekstype past."""
 
     kind: Literal["OnbekendGebrek"] = Field(default="OnbekendGebrek", description="Het concrete gebrekstype.")
     reden_onbekend: str = Field(
