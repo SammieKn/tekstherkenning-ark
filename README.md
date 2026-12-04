@@ -79,6 +79,30 @@ verrijkt de omschrijvingen en classificeert de gebreken met de bestaande LLM-wor
 Als er al gebreken aanwezig zijn, moet je eerst `rak.clear_classified_gebreken()`
 aanroepen. Dit verwijdert de gebreken in de hele hiërarchie, maar bewaart de bronrijen.
 
+### Alleen gebrekomschrijvingen classificeren
+
+Gebruik dit script om ruwe gebrekomschrijvingen uit een Nomic CSV of XLSX te classificeren,
+zonder de overige Rak-modellen in te lezen:
+
+```powershell
+uv run python scripts\classificeer_gebreken.py data\nomic\csv\HEG0201\gebrekomschrijvingen.csv
+uv run python scripts\classificeer_gebreken.py data\nomic\csv\HEG0201\gebrekomschrijvingen.csv -o data\excel_exports\gebreken.xlsx
+uv run python scripts\classificeer_gebreken.py data\input.xlsx --sheet gebrekomschrijvingen -o data\excel_exports\gebreken.xlsx
+```
+
+De kolommen `codering` en `omschrijving` zijn verplicht; overige bronkolommen blijven behouden.
+Bij een Excel-invoer wordt standaard het eerste werkblad gelezen; gebruik `--sheet` voor een ander werkblad.
+Zonder `-o` wordt `data\excel_exports\<invoernaam>_geclassificeerd.xlsx` gebruikt.
+Het uitvoerbestand moet nieuw zijn en krijgt een `gebreken`-werkblad en een werkblad per gevonden gebrekstype,
+zoals bij de Nomic-export. Een omschrijving met meerdere gebreken krijgt meerdere rijen; een omschrijving
+zonder gebreken blijft als rij zonder gebrekstype behouden. Bronkolommen met dezelfde naam als uitvoervelden
+worden hernoemd met het voorvoegsel `nomic_`, zodat beide waarden behouden blijven.
+CSV-bronwaarden worden als tekst ingelezen; tekst en regelafbrekingen blijven behouden in de uitvoer.
+Tekst die op een Excel-formule lijkt wordt als tekst opgeslagen, niet als formule.
+Voor niet-gecachete resultaten zijn de Azure OpenAI-instellingen hierboven nodig.
+De classificatie verwerkt omschrijvingen parallel met dezelfde limiet als de Nomic-workflow.
+Identieke combinaties van codering en omschrijving worden één keer geclassificeerd.
+
 ### Excel-exports vergelijken
 
 Vergelijk twee Excel-exports: een ground truth (GT) en een nieuwe versie (NV).

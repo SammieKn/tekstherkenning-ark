@@ -19,7 +19,6 @@ from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.export_utils import (
     BOORWEERSTANDSMETINGEN_TABLE_NAME,
     BOVENBOUW_TABLE_NAME,
-    GEBREKEN_TABLE_NAME,
     HOUTMONSTER_TABLE_NAME,
     KESPEN_TABLE_NAME,
     NOMIC_DOCUMENT_TABLE_NAME,
@@ -31,8 +30,10 @@ from tekstherkenning_ark.export_utils import (
     RAK_TABLE_NAME,
     RAKDEEL_TABLE_NAME,
     TOESTANDBEPALINGEN_TABLE_NAME,
+    gebrek_rows_from_source,
+    gebreken_dataframes,
     haal_rakdeel_id_en_model_pad,
-    remove_unsafe_values_for_excel,
+    write_excel_dataframes,
 )
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.rak import Rak
@@ -199,14 +200,8 @@ def _get_rak_dataframes(rak: Rak) -> dict[str, pd.DataFrame]:
         KESPEN_TABLE_NAME: rak._get_kespen_df(),
         TOESTANDBEPALINGEN_TABLE_NAME: rak._get_toestandsbepalingen_df(),
         ONVERWACHT_RESULTATEN_TABLE_NAME: rak._get_onverwacht_resultaten_df(),
-        GEBREKEN_TABLE_NAME: _get_gebreken_df(rak),
     }
-    dataframes.update(
-        {
-            f"{GEBREKEN_TABLE_NAME}_{gebrek_type}": dataframe
-            for gebrek_type, dataframe in _get_gebreken_per_type_dfs(rak).items()
-        }
-    )
+    dataframes.update(gebreken_dataframes(_get_gebreken_rows(rak)))
     return dataframes
 
 
@@ -237,45 +232,13 @@ def _get_gebreken_rows(rak: Rak) -> list[dict[str, object]]:
         for description in owner.gebreksomschrijvingen:
             if description.extracted_gebreken is None:
                 raise ValueError(f"Gebrekomschrijving {description.codering!r} has not been classified yet.")
-            defects = description.extracted_gebreken or [None]
             source_fields = description.model_dump(mode="python", exclude={"extracted_gebreken", "gebrek_type"})
-            for defect in defects:
-                defect_fields = defect.model_dump(mode="python") if defect is not None else {}
-                defect_fields.pop("gebrek_type", None)
-                rows.append(
-                    {
-                        **source_fields,
-                        "rak_id": rak.raknaam,
-                        "rakdeel_id": rakdeel_id,
-                        "model_pad": model_pad,
-                        "gebrek_type": type(defect).__name__ if defect is not None else None,
-                        **defect_fields,
-                    }
-                )
+            source_fields.update(rak_id=rak.raknaam, rakdeel_id=rakdeel_id, model_pad=model_pad)
+            rows.extend(gebrek_rows_from_source(source_fields, description.extracted_gebreken))
 
         pending.extend((child, owner_path) for child in reversed(owner.children))
 
     return rows
-
-
-def _get_gebreken_df(rak: Rak) -> pd.DataFrame:
-    """Build a dataframe with one row per source description and classified defect."""
-    return pd.DataFrame(_get_gebreken_rows(rak)).replace("\n", " ", regex=True)
-
-
-def _get_gebreken_per_type_dfs(rak: Rak) -> dict[str, pd.DataFrame]:
-    """Build defect-type dataframes while retaining their source descriptions."""
-    rows_by_type: dict[str, list[dict[str, object]]] = {}
-    for row in _get_gebreken_rows(rak):
-        gebrek_type = row["gebrek_type"]
-        if not isinstance(gebrek_type, str):
-            continue
-        type_row = {field: value for field, value in row.items() if field != "gebrek_type"}
-        rows_by_type.setdefault(gebrek_type, []).append(type_row)
-
-    return {
-        gebrek_type: pd.DataFrame(rows).replace("\n", " ", regex=True) for gebrek_type, rows in rows_by_type.items()
-    }
 
 
 def export_rak_to_excel(rak: Rak, output_dir: Path | None) -> Path:
@@ -298,18 +261,7 @@ def export_rak_to_excel(rak: Rak, output_dir: Path | None) -> Path:
     excel_path = export_dir / f"{rak.raknaam}.xlsx"
     dataframes = _get_rak_dataframes(rak)
 
-    with pd.ExcelWriter(excel_path, engine="openpyxl") as writer:
-        for name, dataframe in dataframes.items():
-            logger.info(f"Exporting {len(dataframe)} rows from {name} to Excel sheet")
-            dataframe = remove_unsafe_values_for_excel(dataframe)
-            sheet_name = name[:30]
-            dataframe.to_excel(writer, sheet_name=sheet_name, index=False)
-
-            worksheet = writer.sheets[sheet_name]
-            for column in worksheet.columns:
-                max_length = max((len(str(cell.value)) for cell in column if cell.value), default=0)
-                column_letter = column[0].column_letter
-                worksheet.column_dimensions[column_letter].width = min(max_length + 2, 50)
+    write_excel_dataframes(dataframes, excel_path)
 
     logger.info(f"Excel file saved: {excel_path}")
     return excel_path

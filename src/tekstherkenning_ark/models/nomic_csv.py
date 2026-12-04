@@ -11,14 +11,20 @@ logger = get_logger(__name__)
 
 
 @overload
-def read_nomic_csv(csv_path: Path, *, optional: Literal[False] = False) -> pd.DataFrame: ...
+def read_nomic_csv(
+    csv_path: Path, *, optional: Literal[False] = False, dtype: type | dict[str, type] | None = None
+) -> pd.DataFrame: ...
 
 
 @overload
-def read_nomic_csv(csv_path: Path, *, optional: Literal[True]) -> pd.DataFrame | None: ...
+def read_nomic_csv(
+    csv_path: Path, *, optional: Literal[True], dtype: type | dict[str, type] | None = None
+) -> pd.DataFrame | None: ...
 
 
-def read_nomic_csv(csv_path: Path, *, optional: bool = False) -> pd.DataFrame | None:
+def read_nomic_csv(
+    csv_path: Path, *, optional: bool = False, dtype: type | dict[str, type] | None = None
+) -> pd.DataFrame | None:
     """Read one Nomic CSV file.
 
     Parameters
@@ -27,6 +33,8 @@ def read_nomic_csv(csv_path: Path, *, optional: bool = False) -> pd.DataFrame | 
         Path to the CSV file.
     optional : bool, default=False
         Whether a missing file should return ``None`` instead of raising.
+    dtype : type | dict[str, type] | None
+        Optional type for every column or types for selected columns.
 
     Returns
     -------
@@ -44,4 +52,4 @@ def read_nomic_csv(csv_path: Path, *, optional: bool = False) -> pd.DataFrame | 
         raise FileNotFoundError(f"Required Nomic CSV file not found: {csv_path}")
 
     logger.info(f"Reading {csv_path}")
-    return pd.read_csv(csv_path, keep_default_na=False)
+    return pd.read_csv(csv_path, keep_default_na=False, dtype=dtype)
