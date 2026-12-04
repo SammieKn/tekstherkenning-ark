@@ -10,6 +10,7 @@ import pytest
 from pydantic import BaseModel, ValidationError, create_model
 
 from tekstherkenning_ark import llm_classifier
+from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.models.gebrek import (
     BuikInWand,
     Gebrek,
@@ -70,6 +71,74 @@ def test_gebrek_subclass_fields_have_descriptions_and_valid_strict_schema() -> N
     for model in subclass_types:
         assert "kind" in schema["$defs"][model.__name__]["required"]
     assert "reden_onbekend" in schema["$defs"]["OnbekendGebrek"]["required"]
+
+
+@pytest.mark.parametrize(
+    "model",
+    [Scheur, ScheurMetselwerk, ScheurHout, GrondVoerendGat, BuikInWand, Scheefstand, LokaalVerdwenenMetselwerk],
+)
+def test_location_object_ids_survive_extraction_and_source_json(model: type[Gebrek]) -> None:
+    """Keep start and end object identifiers for each supported defect type."""
+    collection_model = llm_classifier._collection_of(Gebrek)
+    collection = collection_model.model_validate(
+        {"items": [{"kind": model.__name__, "start_object_id": "P1.12", "eind_object_id": "K2.3"}]}
+    )
+    source = GebrekOmschrijving(
+        codering="G1",
+        omschrijving="Gebrek tussen P1.12 en K2.3.",
+        figuurnummer="",
+        extracted_gebreken=collection.items,
+    )
+    restored = GebrekOmschrijving.model_validate_json(source.model_dump_json())
+    defect = restored.extracted_gebreken[0]
+
+    assert type(defect) is model
+    assert defect.start_object_id == "P1.12"
+    assert defect.eind_object_id == "K2.3"
+
+
+@pytest.mark.parametrize(
+    "model",
+    [Scheur, ScheurMetselwerk, ScheurHout, GrondVoerendGat, BuikInWand, Scheefstand, LokaalVerdwenenMetselwerk],
+)
+def test_location_object_ids_default_to_empty_for_existing_data(model: type[Gebrek]) -> None:
+    """Existing results without location identifiers remain readable."""
+    source = GebrekOmschrijving.model_validate(
+        {
+            "codering": "G1",
+            "omschrijving": "Gebrek.",
+            "figuurnummer": "",
+            "extracted_gebreken": [{"kind": model.__name__}],
+        }
+    )
+    defect = source.extracted_gebreken[0]
+
+    assert defect.start_object_id == NietBeschikbaar.LEEG
+    assert defect.eind_object_id == NietBeschikbaar.LEEG
+
+
+def test_single_location_object_id_leaves_end_empty() -> None:
+    """Keep the end location empty when only a start object was extracted."""
+    collection_model = llm_classifier._collection_of(Gebrek)
+    collection = collection_model.model_validate({"items": [{"kind": "Scheur", "start_object_id": "P1.12"}]})
+
+    assert collection.items[0].start_object_id == "P1.12"
+    assert collection.items[0].eind_object_id == NietBeschikbaar.LEEG
+
+
+def test_location_object_ids_and_defect_descriptions_are_in_response_schema() -> None:
+    """Expose location fields and updated defect definitions to the LLM."""
+    from openai.lib._pydantic import to_strict_json_schema
+
+    schema = to_strict_json_schema(llm_classifier._collection_of(Gebrek))
+    for model in (ScheurMetselwerk, ScheurHout, GrondVoerendGat, BuikInWand, Scheefstand, LokaalVerdwenenMetselwerk):
+        properties = schema["$defs"][model.__name__]["properties"]
+        assert properties["start_object_id"]["description"]
+        assert properties["eind_object_id"]["description"]
+        assert "eind_object_id" in schema["$defs"][model.__name__]["required"]
+
+    assert "vloer" in schema["$defs"]["ScheurHout"]["description"]
+    assert "betonnen wand" in schema["$defs"]["GrondVoerendGat"]["description"]
 
 
 def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(

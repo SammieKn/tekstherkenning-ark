@@ -30,11 +30,22 @@ class Scheur(Gebrek):
             "Als een object zoals een brug als referentie wordt genoemd, gebruik dat als startrak."
         ),
     )
+    start_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van het beginobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld P1.12.",
+    )
+    eind_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=(
+            "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
+            "Als slechts één object-ID wordt genoemd, laat dit veld leeg."
+        ),
+    )
     lengte_cm: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description=(
             "Lengte van de scheur in centimeters. De maat kan als lengte of hoogte zijn beschreven; "
-            "koppel de juiste dimensie aan de scheur."
+            "koppel de juiste dimensie aan de scheur, niet aan de locatie ervan."
         ),
     )
     scheurwijdte_mm: float | NietBeschikbaar = Field(
@@ -44,7 +55,7 @@ class Scheur(Gebrek):
 
 
 class ScheurMetselwerk(Scheur):
-    """Model voor een scheur in metselwerk."""
+    """Een scheur in de metselwerkwand van de bovenbouw van een kademuur."""
 
     kind: Literal["ScheurMetselwerk"] = Field(default="ScheurMetselwerk", description="Het concrete gebrekstype.")
 
@@ -67,7 +78,7 @@ class ScheurMetselwerk(Scheur):
 
 
 class ScheurHout(Scheur):
-    """Model voor een scheur in hout, zoals in een paal of kesp."""
+    """Een scheur in hout, zoals in een paal, kesp of vloer van een kademuur."""
 
     kind: Literal["ScheurHout"] = Field(default="ScheurHout", description="Het concrete gebrekstype.")
 
@@ -82,13 +93,28 @@ class ScheurHout(Scheur):
 
 
 class GrondVoerendGat(Gebrek):
-    """Model voor een grondvoerend gat achter het metselwerk."""
+    """Een gat in de bovenbouw van een kademuur waar grond doorheen kan stromen.
+
+    De bovenbouw ligt boven de vloer en omvat bijvoorbeeld de metselwerk- of betonnen wand.
+    De vloer en het onderloopsheidscherm behoren niet tot de bovenbouw.
+    """
 
     kind: Literal["GrondVoerendGat"] = Field(default="GrondVoerendGat", description="Het concrete gebrekstype.")
 
     afstand_van_startrak_m: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="Afstand van het startrak in meters. Zoek naar 'vanaf start rak' of een afstand in meters.",
+    )
+    start_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van het beginobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld P1.12.",
+    )
+    eind_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=(
+            "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
+            "Als slechts één object-ID wordt genoemd, laat dit veld leeg."
+        ),
     )
     breedte_cm: int | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
@@ -117,6 +143,17 @@ class BuikInWand(Gebrek):
         default=NietBeschikbaar.LEEG,
         description="Afstand vanaf het startrak in meters waar de buik eindigt.",
     )
+    start_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van het beginobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld P1.12.",
+    )
+    eind_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=(
+            "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
+            "Als slechts één object-ID wordt genoemd, laat dit veld leeg."
+        ),
+    )
     lengte_buik_m_ingevuld: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="Lengte van de buik in meters.",
@@ -134,7 +171,9 @@ class BuikInWand(Gebrek):
         if isinstance(self.start_buik_van_startrak_m_ingevuld, float):
             return self.start_buik_van_startrak_m_ingevuld
 
-        if isinstance(self.eind_buik_van_startrak_m_ingevuld, float) and isinstance(self.lengte_buik_m_ingevuld, float):
+        if isinstance(self.eind_buik_van_startrak_m_ingevuld, float) and isinstance(
+            self.lengte_buik_m_ingevuld, float
+        ):
             return self.eind_buik_van_startrak_m_ingevuld - self.lengte_buik_m_ingevuld
 
         return NietBeschikbaar.LEEG
@@ -182,6 +221,17 @@ class Scheefstand(Gebrek):
     eind_scheefstand_van_startrak_m_ingevuld: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="Afstand vanaf het startrak in meters waar de scheefstand eindigt.",
+    )
+    start_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van het beginobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld P1.12.",
+    )
+    eind_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=(
+            "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
+            "Als slechts één object-ID wordt genoemd, laat dit veld leeg."
+        ),
     )
     lengte_scheefstand_m_ingevuld: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
@@ -248,6 +298,17 @@ class LokaalVerdwenenMetselwerk(Gebrek):
     afstand_van_startrak_m: float | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
         description="Afstand van het startrak in meters. Zoek naar 'vanaf start rak' of een afstand in meters.",
+    )
+    start_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description="ID van het beginobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld P1.12.",
+    )
+    eind_object_id: str | NietBeschikbaar = Field(
+        default=NietBeschikbaar.LEEG,
+        description=(
+            "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
+            "Als slechts één object-ID wordt genoemd, laat dit veld leeg."
+        ),
     )
     breedte_cm: int | NietBeschikbaar = Field(
         default=NietBeschikbaar.LEEG,
