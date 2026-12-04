@@ -1,14 +1,47 @@
 """Tests for Rak hierarchy methods: children, alle_gebreken, onverwachte_resultaten, alle_onverwachte_resultaten."""
 
+import pytest
+
+from tekstherkenning_ark.enums import AansluitingStatus, MateriaalVloer, SchoorStand
+from tekstherkenning_ark.models.bovenbouw import Bovenbouw
+from tekstherkenning_ark.models.gebrek import Scheur
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
+from tekstherkenning_ark.models.kesp import Kesp
+from tekstherkenning_ark.models.onderbouw import Onderbouw
+from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
+from tekstherkenning_ark.models.paal import Paal
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rakdeel import Rakdeel
-from tekstherkenning_ark.models.bovenbouw import Bovenbouw
-from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.vloer import Vloer
-from tekstherkenning_ark.models.paal import Paal
-from tekstherkenning_ark.models.kesp import Kesp
-from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
-from tekstherkenning_ark.enums import MateriaalVloer, AansluitingStatus, SchoorStand
+
+
+def test_clear_classified_gebreken_preserves_source_descriptions_and_clears_unassigned(
+    mock_rak_with_gebreken: Rak,
+) -> None:
+    """Clear nested and unassigned defects without removing their source rows."""
+    rak = mock_rak_with_gebreken
+    unassigned = rak.rakdelen[0].onderbouw.palen[0].model_copy(deep=True)
+    rak.unassigned_palen.append(unassigned)
+    source = GebrekOmschrijving(
+        rakdeel_id="Constructie A",
+        model_pad="onderbouw/palen",
+        codering="GP1",
+        omschrijving="Oorspronkelijke omschrijving",
+        figuurnummer="1",
+        extracted_gebreken=[Scheur()],
+    )
+    unassigned.gebreksomschrijvingen.append(source)
+    assert unassigned.gebreken
+    assert rak.alle_gebreken
+
+    rak.clear_classified_gebreken()
+
+    with pytest.raises(ValueError, match="has not been classified"):
+        _ = rak.alle_gebreken
+    with pytest.raises(ValueError, match="has not been classified"):
+        _ = unassigned.gebreken
+    assert unassigned.gebreksomschrijvingen[-1] is source
+    assert source.extracted_gebreken is None
 
 
 def test_rak_children(mock_rak_with_gebreken: Rak):
@@ -71,14 +104,14 @@ def test_rak_alle_gebreken(mock_rak_with_gebreken: Rak):
     # Should have gebreken from: bovenbouw (1), paal1 (1), kesp1 (1), rakdeel (1) = 4 total
     assert len(alle_gebreken) == 4
 
-    # Check that all expected gebreken are present with their paths
-    coderingen = [g.codering for path, g in alle_gebreken]
-    assert "GM1" in coderingen  # From bovenbouw
-    assert "GP1" in coderingen  # From paal
-    assert "GK1" in coderingen  # From kesp
-    assert "GR1" in coderingen  # From rakdeel
+    # Verify the source codes remain on their respective owners.
+    rakdeel = rak.rakdelen[0]
+    assert rakdeel.bovenbouw.gebreksomschrijvingen[0].codering == "GM1"
+    assert rakdeel.onderbouw.palen[0].gebreksomschrijvingen[0].codering == "GP1"
+    assert rakdeel.onderbouw.kespen[5].gebreksomschrijvingen[0].codering == "GK1"
+    assert rakdeel.gebreksomschrijvingen[0].codering == "GR1"
 
-    # Verify paths are properly formatted
+    # Verify paths are properly formatted.
     paths = [path for path, g in alle_gebreken]
     assert any("bovenbouw" in path for path in paths)
     assert any("P1.1" in path for path in paths)
@@ -93,8 +126,8 @@ def test_bovenbouw_alle_gebreken(mock_rak_with_gebreken: Rak):
 
     # Bovenbouw has 1 gebrek and no children
     assert len(alle_gebreken) == 1
-    path, gebrek = alle_gebreken[0]
-    assert gebrek.codering == "GM1"
+    path, _ = alle_gebreken[0]
+    assert rak.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].codering == "GM1"
     assert path == "bovenbouw"
 
 
@@ -107,11 +140,9 @@ def test_rakdeel_alle_gebreken(mock_rak_with_gebreken: Rak):
 
     # Should have all gebreken from the rakdeel tree
     assert len(alle_gebreken) == 4
-    coderingen = [g.codering for path, g in alle_gebreken]
-    assert "GM1" in coderingen
-    assert "GP1" in coderingen
-    assert "GK1" in coderingen
-    assert "GR1" in coderingen
+    assert {
+        description.codering for node in rakdeel._walk_hierarchy() for description in node.gebreksomschrijvingen
+    } == {"GM1", "GP1", "GK1", "GR1"}
 
     # Verify all paths start with rakdeel_id
     paths = [path for path, g in alle_gebreken]
@@ -261,20 +292,10 @@ def test_gebreken_path_from_rak(mock_rak_with_gebreken: Rak):
     rak = mock_rak_with_gebreken
     alle_gebreken = rak.alle_gebreken
 
-    # Create a dict mapping codering to path for easier testing
-    gebrek_paths = {g.codering: path for path, g in alle_gebreken}
-
-    # Test paal gebrek path: <raknaam>.<rakdeel_id>.onderbouw.<paal_nummer>
-    assert "GP1" in gebrek_paths
-    assert gebrek_paths["GP1"] == "Test Rak/Constructie A/onderbouw/P1.1"
-
-    # Test kesp gebrek path: <raknaam>.<rakdeel_id>.onderbouw.<kesp_nummer>
-    assert "GK1" in gebrek_paths
-    assert gebrek_paths["GK1"] == "Test Rak/Constructie A/onderbouw/K6"
-
-    # Test rakdeel gebrek path: <raknaam>.<rakdeel_id>
-    assert "GR1" in gebrek_paths
-    assert gebrek_paths["GR1"] == "Test Rak/Constructie A"
+    paths = {path for path, _ in alle_gebreken}
+    assert "Test Rak/Constructie A/onderbouw/P1.1" in paths
+    assert "Test Rak/Constructie A/onderbouw/K6" in paths
+    assert "Test Rak/Constructie A" in paths
 
 
 def test_gebreken_path_from_rakdeel(mock_rak_with_gebreken: Rak):
@@ -282,12 +303,10 @@ def test_gebreken_path_from_rakdeel(mock_rak_with_gebreken: Rak):
     rakdeel = mock_rak_with_gebreken.rakdelen[0]
     alle_gebreken = rakdeel.alle_gebreken
 
-    gebrek_paths = {g.codering: path for path, g in alle_gebreken}
-
-    # Paths should start with rakdeel_id, not include raknaam
-    assert gebrek_paths["GP1"] == "Constructie A/onderbouw/P1.1"
-    assert gebrek_paths["GK1"] == "Constructie A/onderbouw/K6"
-    assert gebrek_paths["GR1"] == "Constructie A"
+    paths = {path for path, _ in alle_gebreken}
+    assert "Constructie A/onderbouw/P1.1" in paths
+    assert "Constructie A/onderbouw/K6" in paths
+    assert "Constructie A" in paths
 
 
 def test_gebreken_path_from_onderbouw(mock_rak_with_gebreken: Rak):
@@ -295,11 +314,9 @@ def test_gebreken_path_from_onderbouw(mock_rak_with_gebreken: Rak):
     onderbouw = mock_rak_with_gebreken.rakdelen[0].onderbouw
     alle_gebreken = onderbouw.alle_gebreken
 
-    gebrek_paths = {g.codering: path for path, g in alle_gebreken}
-
-    # Paths should start with 'onderbouw'
-    assert gebrek_paths["GP1"] == "onderbouw/P1.1"
-    assert gebrek_paths["GK1"] == "onderbouw/K6"
+    paths = {path for path, _ in alle_gebreken}
+    assert "onderbouw/P1.1" in paths
+    assert "onderbouw/K6" in paths
 
 
 def test_gebreken_path_from_paal(mock_rak_with_gebreken: Rak):
@@ -308,8 +325,8 @@ def test_gebreken_path_from_paal(mock_rak_with_gebreken: Rak):
     alle_gebreken = paal.alle_gebreken
 
     assert len(alle_gebreken) == 1
-    path, gebrek = alle_gebreken[0]
-    assert gebrek.codering == "GP1"
+    path, _ = alle_gebreken[0]
+    assert paal.gebreksomschrijvingen[0].codering == "GP1"
     assert path == "P1.1"
 
 

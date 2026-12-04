@@ -1,13 +1,24 @@
 """Mock Rak object met gebreken op verschillende niveaus."""
 
-from tekstherkenning_ark.models.rak import Rak
-from tekstherkenning_ark.models.rakdeel import Rakdeel
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
+from tekstherkenning_ark.models.gebrek import OnderloopsheidschermBeschadigd
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
+from tekstherkenning_ark.models.kesp import Kesp
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.paal import Paal
-from tekstherkenning_ark.models.kesp import Kesp
+from tekstherkenning_ark.models.rak import Rak
+from tekstherkenning_ark.models.rakdeel import Rakdeel
 from tekstherkenning_ark.models.vloer import Vloer
-from tekstherkenning_ark.models.gebrek import Gebrek
+
+
+def _source_description(codering: str, omschrijving: str, figuurnummer: str) -> GebrekOmschrijving:
+    """Create one classified source description for hierarchy fixtures."""
+    return GebrekOmschrijving(
+        codering=codering,
+        omschrijving=omschrijving,
+        figuurnummer=figuurnummer,
+        extracted_gebreken=[OnderloopsheidschermBeschadigd()],
+    )
 
 
 def create_mock_rak_with_gebreken() -> Rak:
@@ -27,12 +38,8 @@ def create_mock_rak_with_gebreken() -> Rak:
                 omschrijving="Houten paalfundering",
                 lengte_m_omschrijving=4.0,
                 bovenbouw=Bovenbouw(
-                    gebreken=[
-                        Gebrek(
-                            codering="GM1",
-                            omschrijving="Scheur in metselwerk",
-                            figuurnummer="F1",
-                        ),
+                    gebreksomschrijvingen=[
+                        _source_description("GM1", "Scheur in metselwerk", "F1"),
                     ],
                 ),
                 onderbouw=Onderbouw(
@@ -52,12 +59,8 @@ def create_mock_rak_with_gebreken() -> Rak:
                             is_aantasting=False,
                             aansluiting_status="G",
                             positionering_aansluiting_cm="0",
-                            gebreken=[
-                                Gebrek(
-                                    codering="GP1",
-                                    omschrijving="Aantasting paal",
-                                    figuurnummer="F2",
-                                ),
+                            gebreksomschrijvingen=[
+                                _source_description("GP1", "Aantasting paal", "F2"),
                             ],
                         ),
                         Paal(
@@ -157,12 +160,8 @@ def create_mock_rak_with_gebreken() -> Rak:
                             lengte_uitstekend_deel_cm=10,
                             is_opsluitklos_aangetast=False,
                             is_aangetast=True,
-                            gebreken=[
-                                Gebrek(
-                                    codering="GK1",
-                                    omschrijving="Vervorming kesp",
-                                    figuurnummer="F3",
-                                ),
+                            gebreksomschrijvingen=[
+                                _source_description("GK1", "Vervorming kesp", "F3"),
                             ],
                         ),
                         Kesp(
@@ -179,12 +178,8 @@ def create_mock_rak_with_gebreken() -> Rak:
                         bovenkant_vloer_cm_tov_nap=-120.5,
                     ),
                 ),
-                gebreken=[
-                    Gebrek(
-                        codering="GR1",
-                        omschrijving="Algemeen gebrek rakdeel",
-                        figuurnummer="NVT",
-                    ),
+                gebreksomschrijvingen=[
+                    _source_description("GR1", "Algemeen gebrek rakdeel", "NVT"),
                 ],
             ),
         ],

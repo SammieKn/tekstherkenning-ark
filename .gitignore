@@ -146,6 +146,13 @@ cython_debug/
 
 # Data files
 /data*
+!/data/
+/data/*
+!/data/prompts/
+/data/prompts/*
+!/data/prompts/gebrek_classificatie.md
+!/data/prompts/gebrek_prompt.md
+!/data/prompts/rakdeel_prompt.md
 /.idea/.gitignore
 /.idea/inspectionProfiles/Project_Default.xml
 /.idea/inspectionProfiles/profiles_settings.xml

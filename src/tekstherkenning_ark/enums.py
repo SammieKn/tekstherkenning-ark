@@ -1,5 +1,16 @@
+from enum import StrEnum
 from typing import Literal
 from tekstherkenning_ark.flexibele_enum import FlexibeleEnum
+
+
+class TableType(StrEnum):
+    """Names used in historical document-derived Excel exports."""
+
+    PALEN = "palen"
+    KESPEN = "kespen"
+    HOUTMONSTERS = "houtmonsters"
+    GEBREKEN = "gebreken"
+    TOESTANDSBEPALING = "toestandsbepaling"
 
 
 class MateriaalFundering(FlexibeleEnum):

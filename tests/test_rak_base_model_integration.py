@@ -1,11 +1,11 @@
 """Integration test to verify OnverwachtResultaat works with actual models."""
 
+from tekstherkenning_ark.enums import AansluitingStatus, MateriaalVloer, NietBeschikbaar, SchoorStand
+from tekstherkenning_ark.models.bovenbouw import Bovenbouw
+from tekstherkenning_ark.models.kesp import Kesp
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat, OnverwachtResultaatType
 from tekstherkenning_ark.models.paal import Paal
-from tekstherkenning_ark.models.kesp import Kesp
 from tekstherkenning_ark.models.vloer import Vloer
-from tekstherkenning_ark.models.bovenbouw import Bovenbouw
-from tekstherkenning_ark.enums import NietBeschikbaar, MateriaalVloer, AansluitingStatus, SchoorStand
 
 
 def test_paal_with_onverwacht_resultaat():
@@ -140,7 +140,7 @@ def test_collection_fields_not_affected():
     """Test that collection fields (gebreken) do NOT accept OnverwachtResultaat."""
 
     # gebreken is a list, so it should remain as list[Gebrek]
-    vloer = Vloer(materiaal=MateriaalVloer.HOUT, gebreken=[])
+    vloer = Vloer(materiaal=MateriaalVloer.HOUT)
 
     assert isinstance(vloer.gebreken, list)
     assert len(vloer.gebreken) == 0
