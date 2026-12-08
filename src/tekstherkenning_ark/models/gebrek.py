@@ -380,6 +380,10 @@ class OnbekendGebrek(Gebrek):
     """Een beschreven gebrek dat niet bij een bekend gebrekstype past."""
 
     kind: Literal["OnbekendGebrek"] = Field(default="OnbekendGebrek", description="Het concrete gebrekstype.")
+
+    voorstel_gebrek: str = Field(
+        description="Voorstel voor het gebrekstype als het niet bij een bekend gebrekstype past."
+    )
     reden_onbekend: str = Field(
         description="Korte uitleg waarom het beschreven gebrek niet bij een van de bekende gebrektypen past."
     )
