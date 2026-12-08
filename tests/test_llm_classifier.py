@@ -72,7 +72,7 @@ def test_gebrek_subclass_fields_have_descriptions_and_valid_strict_schema() -> N
     assert len(schema["properties"]["items"]["items"]["anyOf"]) == len(GEBREK_SUBCLASSES)
     for model in subclass_types:
         assert "kind" in schema["$defs"][model.__name__]["required"]
-    assert "reden_onbekend" in schema["$defs"]["OnbekendGebrek"]["required"]
+    assert {"voorstel_gebrek", "reden_onbekend"} <= set(schema["$defs"]["OnbekendGebrek"]["required"])
 
 
 @pytest.mark.parametrize(
@@ -239,7 +239,11 @@ def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(
             {"kind": "LokaalVerdwenenMetselwerk", **values},
             {"kind": "ScheurHout", "diepte_cm": 9, "orientatie": "verticaal"},
             {"kind": "VloerBeschadigd", "is_beschadigd": True},
-            {"kind": "OnbekendGebrek", "reden_onbekend": "Geen van de bekende typen past bij de omschrijving."},
+            {
+                "kind": "OnbekendGebrek",
+                "voorstel_gebrek": "Corrosie",
+                "reden_onbekend": "Geen van de bekende typen past bij de omschrijving.",
+            },
         ]
     }
 
@@ -261,6 +265,7 @@ def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(
     assert [type(item) for item in restored.extracted_gebreken] == expected_types
     assert restored.extracted_gebreken == cached
     unknown_gebrek = next(item for item in restored.extracted_gebreken if isinstance(item, OnbekendGebrek))
+    assert unknown_gebrek.voorstel_gebrek == "Corrosie"
     assert unknown_gebrek.reden_onbekend == "Geen van de bekende typen past bij de omschrijving."
 
 

@@ -196,7 +196,10 @@ def test_export_repeats_each_description_for_its_classified_defects(tmp_path: Pa
                     omschrijving="Een onbekend gebrek.",
                     figuurnummer="4",
                     extracted_gebreken=[
-                        OnbekendGebrek(reden_onbekend="Geen van de bekende gebrektypen past bij de omschrijving.")
+                        OnbekendGebrek(
+                            voorstel_gebrek="Corrosie",
+                            reden_onbekend="Geen van de bekende gebrektypen past bij de omschrijving.",
+                        )
                     ],
                 ),
             ]
@@ -224,6 +227,7 @@ def test_export_repeats_each_description_for_its_classified_defects(tmp_path: Pa
     assert exported_scheuren["omschrijving"].tolist() == ["Een scheur en houtschade."]
     assert exported_houtschades["omschrijving"].tolist() == ["Een scheur en houtschade."]
     assert exported_onbekende_gebreken["omschrijving"].tolist() == ["Een onbekend gebrek."]
+    assert exported_onbekende_gebreken["voorstel_gebrek"].tolist() == ["Corrosie"]
     assert exported_onbekende_gebreken["reden_onbekend"].tolist() == [
         "Geen van de bekende gebrektypen past bij de omschrijving."
     ]
