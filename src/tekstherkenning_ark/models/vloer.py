@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 from pydantic import computed_field
+from typing_extensions import TYPE_CHECKING
 
 from tekstherkenning_ark.enums import MateriaalVloer, NietBeschikbaar
 from tekstherkenning_ark.models.gebrek import Gebrek
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 
-from typing_extensions import TYPE_CHECKING
-
 if TYPE_CHECKING:
-    from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
+    from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 
 
 class Vloer(RakBaseModel):
@@ -46,11 +45,11 @@ class Vloer(RakBaseModel):
         return "vloer"
 
     @classmethod
-    def from_rakdeel_omschrijving(cls, omschrijving: RakdeelOmschrijving) -> Vloer:
-        """Genereer een Vloer model vanuit een RakdeelOmschrijving model.
+    def from_rakdeel_omschrijving(cls, omschrijving: RakdeelInfo) -> Vloer:
+        """Genereer een Vloer model vanuit een RakdeelInfo model.
 
         Args:
-            omschrijving (RakdeelOmschrijving): Het RakdeelOmschrijving model.
+            omschrijving (RakdeelInfo): Het RakdeelInfo model.
 
         Returns:
             Vloer: Het gegenereerde Vloer model.

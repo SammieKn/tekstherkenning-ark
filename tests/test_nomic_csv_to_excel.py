@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -16,15 +15,16 @@ from scripts.nomic_csv_to_excel import (
     process_rak,
 )
 from tekstherkenning_ark.enums import AansluitingStatus, MateriaalBovenbouw, NietBeschikbaar
-from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
-from tekstherkenning_ark.models.gebrek import Gebrek, ScheurHout
+from tekstherkenning_ark.models.gebrek import Gebrek, OnbekendGebrek, Scheur, ScheurHout, VloerBeschadigd
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.paal import Paal
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rakdeel import Rakdeel
+from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 
 
 def test_resolve_paths_from_rak_code_uses_nomic_directories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,31 +167,151 @@ def test_export_rak_to_excel_writes_table_sheets(tmp_path: Path) -> None:
         assert "Samenvatting" in workbook.sheet_names
 
 
+def test_export_repeats_each_description_for_its_classified_defects(tmp_path: Path) -> None:
+    """Export one source-description row per classified defect, retaining empty classifications."""
+    rakdeel = Rakdeel(
+        rakdeel_id="Constructie A",
+        bovenbouw=Bovenbouw(
+            gebreksomschrijvingen=[
+                GebrekOmschrijving(
+                    rakdeel_id="Constructie A",
+                    model_pad="bovenbouw",
+                    codering="GB1",
+                    omschrijving="Een scheur en houtschade.",
+                    figuurnummer="2",
+                    extracted_gebreken=[Scheur(), ScheurHout()],
+                ),
+                GebrekOmschrijving(
+                    rakdeel_id="Constructie A",
+                    model_pad="bovenbouw",
+                    codering="GB2",
+                    omschrijving="Geen gebrek gevonden.",
+                    figuurnummer="3",
+                    extracted_gebreken=[],
+                ),
+                GebrekOmschrijving(
+                    rakdeel_id="Constructie A",
+                    model_pad="bovenbouw",
+                    codering="GB3",
+                    omschrijving="Een onbekend gebrek.",
+                    figuurnummer="4",
+                    extracted_gebreken=[
+                        OnbekendGebrek(
+                            voorstel_gebrek="Corrosie",
+                            reden_onbekend="Geen van de bekende gebrektypen past bij de omschrijving.",
+                        )
+                    ],
+                ),
+            ]
+        ),
+    )
+    rak = Rak(rakdelen=[rakdeel], raknaam="TESTRAK", totale_lengte_m=12.0)
+
+    excel_path = export_rak_to_excel(rak, tmp_path)
+
+    with pd.ExcelFile(excel_path) as workbook:
+        exported_gebreken = pd.read_excel(workbook, sheet_name="gebreken")
+        exported_scheuren = pd.read_excel(workbook, sheet_name="gebreken_Scheur")
+        exported_houtschades = pd.read_excel(workbook, sheet_name="gebreken_ScheurHout")
+        exported_onbekende_gebreken = pd.read_excel(workbook, sheet_name="gebreken_OnbekendGebrek")
+        exported_rakdelen = pd.read_excel(workbook, sheet_name="rakdelen")
+    assert exported_gebreken["codering"].tolist() == ["GB1", "GB1", "GB2", "GB3"]
+    assert exported_gebreken["omschrijving"].tolist() == [
+        "Een scheur en houtschade.",
+        "Een scheur en houtschade.",
+        "Geen gebrek gevonden.",
+        "Een onbekend gebrek.",
+    ]
+    assert exported_gebreken["gebrek_type"].iloc[:2].tolist() == ["Scheur", "ScheurHout"]
+    assert pd.isna(exported_gebreken["gebrek_type"].iloc[2])
+    assert exported_scheuren["omschrijving"].tolist() == ["Een scheur en houtschade."]
+    assert exported_houtschades["omschrijving"].tolist() == ["Een scheur en houtschade."]
+    assert exported_onbekende_gebreken["omschrijving"].tolist() == ["Een onbekend gebrek."]
+    assert exported_onbekende_gebreken["voorstel_gebrek"].tolist() == ["Corrosie"]
+    assert exported_onbekende_gebreken["reden_onbekend"].tolist() == [
+        "Geen van de bekende gebrektypen past bij de omschrijving."
+    ]
+    assert exported_rakdelen["rakdeel_id"].tolist() == ["Constructie A"]
+
+
+def test_export_floor_damage_once_with_original_rakdeel_source(tmp_path: Path) -> None:
+    """Keep mixed source defects at their original path in both Rak export formats."""
+    rakdeel = Rakdeel(
+        rakdeel_id="A",
+        gebreksomschrijvingen=[
+            GebrekOmschrijving(
+                codering="GB1",
+                omschrijving="Vloerschade en een scheur.",
+                figuurnummer="",
+                extracted_gebreken=[VloerBeschadigd(), Scheur()],
+            )
+        ],
+    )
+    rak = Rak(rakdelen=[rakdeel], raknaam="TESTRAK", totale_lengte_m=12.0)
+
+    nomic_path = export_rak_to_excel(rak, tmp_path)
+    with pd.ExcelFile(nomic_path) as workbook:
+        rows = pd.read_excel(workbook, sheet_name="gebreken")
+        floor_rows = pd.read_excel(workbook, sheet_name="gebreken_VloerBeschadigd")
+    assert rows["gebrek_type"].tolist() == ["VloerBeschadigd", "Scheur"]
+    assert floor_rows["codering"].tolist() == ["GB1"]
+    assert floor_rows["model_pad"].tolist() == ["rakdeel"]
+    model_path = rak.to_excel(tmp_path)
+    floor_rows = pd.read_excel(model_path, sheet_name="Gebreken_VloerBeschadigd")
+    assert len(floor_rows) == 1
+    assert floor_rows.loc[0, "rakdeel_id"] == "TESTRAK/A"
+
+
 def test_process_rak_enriches_missing_fields_and_classifies_generic_defects(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Enrich empty Nomic fields without overwriting CSV data and classify generic defects."""
+    """Enrich empty Nomic fields without overwriting CSV data and classify defect descriptions."""
     rakdeel = Rakdeel(
         rakdeel_id="Constructie A",
         omschrijving="Houten onderbouw uit 1990.",
         bouwjaar=1990,
         bovenbouw=Bovenbouw(),
         onderbouw=Onderbouw(palen=[], kespen=[]),
-        gebreken=[Gebrek(codering="GB1", omschrijving="Een scheur.", figuurnummer="")],
+        gebreksomschrijvingen=[
+            GebrekOmschrijving(
+                rakdeel_id="Constructie A",
+                model_pad="rakdeel",
+                codering="GB1",
+                omschrijving="Een scheur.",
+                figuurnummer="2",
+                citaat="Broncitaat",
+            )
+        ],
     )
     rak = Rak(rakdelen=[rakdeel], raknaam="TESTRAK", totale_lengte_m=12.0)
 
-    async def classify_defect(defect: Gebrek) -> list[Gebrek]:
-        return [ScheurHout(**defect.model_dump())]
+    def classify_defect(
+        parent_model: type[Gebrek],
+        system_prompt: str,
+        user_prompt: str,
+    ) -> list[Gebrek]:
+        return [ScheurHout()]
 
-    monkeypatch.setattr(
-        RakdeelOmschrijving,
-        "classificeer_omschrijving",
-        AsyncMock(return_value=RakdeelOmschrijving(bouwjaar=2000, lengte_rakdeel=10.5)),
-    )
-    monkeypatch.setattr(Gebrek, "classify_gebrek", AsyncMock(side_effect=classify_defect))
+    rakdeel_extraction = Mock(return_value=RakdeelInfo(bouwjaar=2000, lengte_rakdeel=10.5))
+    monkeypatch.setattr("tekstherkenning_ark.models.rakdeel.extract_model_from_text", rakdeel_extraction)
+    extraction = Mock(side_effect=classify_defect)
+    monkeypatch.setattr("tekstherkenning_ark.models.rak.extract_list_of_models_from_text", extraction)
 
-    asyncio.run(process_rak(rak))
+    process_rak(rak)
 
     assert rakdeel.bouwjaar == 1990
     assert rakdeel.lengte_m_omschrijving == 10.5
     assert isinstance(rakdeel.gebreken[0], ScheurHout)
+    assert rakdeel.gebreksomschrijvingen[0].codering == "GB1"
+    assert rakdeel.gebreksomschrijvingen[0].figuurnummer == "2"
+    assert rakdeel.gebreksomschrijvingen[0].citaat == "Broncitaat"
+    assert rakdeel.gebreksomschrijvingen[0].omschrijving == "Een scheur."
     assert rakdeel.onderbouw.materiaal is NietBeschikbaar.LEEG
+
+    process_rak(rak)
+    extraction.assert_called_once()
+    assert rakdeel_extraction.call_count == 2
+
+    rak.clear_classified_gebreken()
+    process_rak(rak)
+    assert rakdeel_extraction.call_count == 3
+    assert len(rakdeel.gebreken) == 1
+    assert rakdeel.gebreksomschrijvingen[0].codering == "GB1"

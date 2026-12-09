@@ -2,11 +2,11 @@
 
 from unittest.mock import MagicMock
 
+from tekstherkenning_ark.enums import NietBeschikbaar
+from tekstherkenning_ark.models.gebrek import OnderloopsheidschermBeschadigd
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.onderloopsheidscherm import Onderloopsheidscherm
 from tekstherkenning_ark.models.toestand_onderdeel import ToestandOnderdeel
-from tekstherkenning_ark.models.gebrek import Gebrek
-from tekstherkenning_ark.enums import NietBeschikbaar
-
 
 # ==============================================================================
 # Hulpfuncties
@@ -14,7 +14,7 @@ from tekstherkenning_ark.enums import NietBeschikbaar
 
 
 def maak_mock_omschrijving(onderloopsheidscherm: bool | NietBeschikbaar) -> MagicMock:
-    """Maak een mock RakdeelOmschrijving met het opgegeven onderloopsheidscherm veld.
+    """Maak een mock RakdeelInfo met het opgegeven onderloopsheidscherm veld.
 
     Parameters
     ----------
@@ -45,7 +45,7 @@ def maak_toestand_onderdeel(aangetast: bool) -> ToestandOnderdeel:
 # ==============================================================================
 
 
-class TestFromRakdeelOmschrijving:
+class TestFromRakdeelInfo:
     """Tests voor Onderloopsheidscherm.from_rakdeel_omschrijving."""
 
     def test_onderloopsheidscherm_aanwezig(self):
@@ -100,7 +100,14 @@ class TestIsBeschadigd:
     def test_beschadigd_met_gebrek(self):
         """Test dat is_beschadigd True is als er een gebrek aanwezig is."""
         scherm = Onderloopsheidscherm(
-            gebreken=[Gebrek(codering="GS1", omschrijving="Schade aan scherm", figuurnummer="F1")]
+            gebreksomschrijvingen=[
+                GebrekOmschrijving(
+                    codering="GS1",
+                    omschrijving="Schade aan scherm",
+                    figuurnummer="F1",
+                    extracted_gebreken=[OnderloopsheidschermBeschadigd()],
+                )
+            ]
         )
 
         assert scherm.is_beschadigd is True
@@ -120,7 +127,14 @@ class TestIsBeschadigd:
     def test_beschadigd_met_zowel_gebrek_als_toestand(self):
         """Test dat is_beschadigd True is als zowel gebreken als toestand_onderdelen aanwezig zijn."""
         scherm = Onderloopsheidscherm(
-            gebreken=[Gebrek(codering="GS1", omschrijving="Schade aan scherm", figuurnummer="F1")],
+            gebreksomschrijvingen=[
+                GebrekOmschrijving(
+                    codering="GS1",
+                    omschrijving="Schade aan scherm",
+                    figuurnummer="F1",
+                    extracted_gebreken=[OnderloopsheidschermBeschadigd()],
+                )
+            ],
             toestand_onderdelen=[maak_toestand_onderdeel(aangetast=True)],
         )
 

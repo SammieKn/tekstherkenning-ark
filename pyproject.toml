@@ -1,7 +1,7 @@
 [project]
 name = "tekstherkenning-ark"
 version = "0.1.0"
-description = "Deze tool ondersteunt het ARK-proces (Amsterdamse Risicobeoordeling Kademuren) van de Gemeente Amsterdam door duikinspecties automatisch te transformeren naar gestructureerde data. Duikinspectierapporten van Nebest worden ingelezen en omgezet naar een standaard datastructuur die direct gebruikt kan worden in de [ARK-tool](https://github.com/ic144/ark-automatiseren)."
+description = "Deze tool ondersteunt het ARK-proces (Amsterdamse Risicobeoordeling Kademuren) van de Gemeente Amsterdam door Nomic CSV-exports om te zetten naar gestructureerde data voor de [ARK-tool](https://github.com/ic144/ark-automatiseren)."
 readme = "README.md"
 authors = [
     { name = "Matthias Tavasszy", email = "matthias.tavasszy@witteveenbos.com" },
@@ -10,7 +10,6 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "pydantic>=2.12.5",
-    "azure-ai-documentintelligence>=1.0.0",
     "python-dotenv>=1.0.0",
     "openai>=2.15.0",
     "tiktoken>=0.12.0",
@@ -21,6 +20,7 @@ dependencies = [
     "polyfactory>=3.3.0",
     "plotly>=6.6.0",
     "azure-identity>=1.25.3",
+    "tenacity>=9.2.1",
 ]
 
 [project.scripts]
@@ -39,3 +39,9 @@ pythonpath = ["."]
 [build-system]
 requires = ["uv_build>=0.9.17,<0.10.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "black>=26.10.1",
+    "isort>=9.0.2",
+]
