@@ -295,6 +295,46 @@ def test_cache_key_changes_when_response_schema_changes(tmp_path, monkeypatch: p
     assert client.responses.parse.call_count == 2
 
 
+def test_extract_retries_validation_errors_with_feedback(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Include the previous validation errors in the next classification request."""
+    monkeypatch.setattr(llm_classifier.constants, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("AZURE_MODEL_NAME", "test-model")
+    response_model = create_model("ValidationRetryResult", value=(str, ...))
+    client = Mock()
+
+    def parse(**kwargs):
+        if client.responses.parse.call_count == 1:
+            kwargs["text_format"].model_validate({})
+        return SimpleNamespace(output_parsed=kwargs["text_format"].model_validate({"value": "valid"}))
+
+    client.responses.parse.side_effect = parse
+
+    result = llm_classifier.extract_model_from_text(response_model, "system prompt", "user prompt", client)
+
+    assert result.value == "valid"
+    assert client.responses.parse.call_count == 2
+    initial_input = client.responses.parse.call_args_list[0].kwargs["input"]
+    retry_input = client.responses.parse.call_args_list[1].kwargs["input"]
+    assert retry_input[:2] == initial_input
+    assert retry_input[2]["role"] == "user"
+    assert "validation" in retry_input[2]["content"].lower()
+    assert "value" in retry_input[2]["content"]
+
+
+def test_extract_stops_after_maximum_validation_retries(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Propagate the final validation error after the configured number of retries."""
+    monkeypatch.setattr(llm_classifier.constants, "CACHE_DIR", tmp_path)
+    monkeypatch.setenv("AZURE_MODEL_NAME", "test-model")
+    response_model = create_model("ExhaustedValidationRetryResult", value=(str, ...))
+    client = Mock()
+    client.responses.parse.side_effect = lambda **kwargs: kwargs["text_format"].model_validate({})
+
+    with pytest.raises(ValidationError):
+        llm_classifier.extract_model_from_text(response_model, "system prompt", "user prompt", client)
+
+    assert client.responses.parse.call_count == llm_classifier.constants.MAX_VALIDATION_RETRIES + 1
+
+
 def test_extract_list_of_models_returns_items_from_collection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

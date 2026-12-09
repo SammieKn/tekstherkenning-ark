@@ -17,7 +17,7 @@ from openai import (
     InternalServerError,
     RateLimitError,
 )
-from pydantic import BaseModel, create_model
+from pydantic import BaseModel, ValidationError, create_model
 from tenacity import before_sleep_log, retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from tekstherkenning_ark import constants
@@ -147,17 +147,41 @@ def extract_model_from_text(
 
         created_client = client is None
         active_client = client if client is not None else create_azure_client()
+        input_messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": omschrijving},
+        ]
+        validation_retry_count = 0
         try:
-            response = active_client.responses.parse(
-                model=os.environ["AZURE_MODEL_NAME"],
-                input=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": omschrijving},
-                ],
-                text_format=response_format,
-            )
+            while True:
+                try:
+                    response = active_client.responses.parse(
+                        model=os.environ["AZURE_MODEL_NAME"],
+                        input=input_messages.copy(),
+                        text_format=response_format,
+                    )
+                    parsed_result = response.output_parsed
+                    break
+                except ValidationError as error:
+                    if validation_retry_count >= constants.MAX_VALIDATION_RETRIES:
+                        raise
+                    validation_retry_count += 1
+                    validation_errors = json.dumps(
+                        error.errors(include_input=False),
+                        ensure_ascii=False,
+                        indent=2,
+                        default=str,
+                    )
+                    input_messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Your previous classification failed validation. Read the errors and do not "
+                                f"repeat them:\n{validation_errors}"
+                            ),
+                        }
+                    )
 
-            parsed_result = response.output_parsed
             if parsed_result is None:
                 raise ValueError("Kon de omschrijving niet classificeren: geen resultaat ontvangen van LLM")
         finally:
