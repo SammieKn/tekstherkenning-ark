@@ -15,7 +15,6 @@ from pathlib import Path
 import pandas as pd
 
 from tekstherkenning_ark import constants
-from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.export_utils import (
     BOORWEERSTANDSMETINGEN_TABLE_NAME,
     BOVENBOUW_TABLE_NAME,
@@ -35,64 +34,8 @@ from tekstherkenning_ark.export_utils import (
 )
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.rak import Rak
-from tekstherkenning_ark.models.rakdeel import Rakdeel
-from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
-from tekstherkenning_ark.models.vloer import Vloer
 
 logger = get_logger(__name__)
-
-
-def _is_empty(value: object) -> bool:
-    """Return whether a model field is unset or marked as empty."""
-    return value is None or value is NietBeschikbaar.LEEG
-
-
-def _apply_description(rakdeel: Rakdeel, description: RakdeelInfo) -> None:
-    """Fill missing Rakdeel fields from a classified description.
-
-    Parameters
-    ----------
-    rakdeel : Rakdeel
-        Rakdeel instance to enrich.
-    description : RakdeelInfo
-        Values extracted from the Rakdeel description.
-
-    Notes
-    -----
-    Existing CSV values remain authoritative. The description only fills unset
-    values and does not change component-presence decisions made from CSV data.
-    """
-    if rakdeel.bouwjaar is None and isinstance(description.bouwjaar, int):
-        rakdeel.bouwjaar = description.bouwjaar
-    if _is_empty(rakdeel.lengte_m_omschrijving) and isinstance(description.lengte_rakdeel, (float, int)):
-        rakdeel.lengte_m_omschrijving = float(description.lengte_rakdeel)
-
-    if _is_empty(rakdeel.onderbouw.materiaal) and description.materiaal_onderbouw is not NietBeschikbaar.LEEG:
-        rakdeel.onderbouw.materiaal = description.materiaal_onderbouw
-    if (
-        _is_empty(rakdeel.onderbouw.materiaal_fundering)
-        and description.materiaal_fundering is not NietBeschikbaar.LEEG
-    ):
-        rakdeel.onderbouw.materiaal_fundering = description.materiaal_fundering
-    if _is_empty(rakdeel.bovenbouw.materiaal) and description.materiaal_bovenbouw is not NietBeschikbaar.LEEG:
-        rakdeel.bovenbouw.materiaal = description.materiaal_bovenbouw
-    if rakdeel.bovenbouw.bovenkant_deksteen_cm_tov_nap is None and description.bovenkant_deksteen_cm is not None:
-        rakdeel.bovenbouw.bovenkant_deksteen_cm_tov_nap = description.bovenkant_deksteen_cm
-
-    vloer_hoogte = description.bovenkant_vloer_cm
-    vloer_materiaal = description.materiaal_vloer
-    if rakdeel.onderbouw.vloer is None and (
-        not isinstance(vloer_materiaal, NietBeschikbaar) or vloer_hoogte is not None
-    ):
-        rakdeel.onderbouw.vloer = Vloer(
-            materiaal=vloer_materiaal,
-            bovenkant_vloer_cm_tov_nap=vloer_hoogte,
-        )
-    elif rakdeel.onderbouw.vloer is not None:
-        if _is_empty(rakdeel.onderbouw.vloer.materiaal) and vloer_materiaal is not NietBeschikbaar.LEEG:
-            rakdeel.onderbouw.vloer.materiaal = vloer_materiaal
-        if rakdeel.onderbouw.vloer.bovenkant_vloer_cm_tov_nap is None and vloer_hoogte is not None:
-            rakdeel.onderbouw.vloer.bovenkant_vloer_cm_tov_nap = vloer_hoogte
 
 
 def process_rak(rak: Rak) -> None:
@@ -104,9 +47,6 @@ def process_rak(rak: Rak) -> None:
         Rak loaded from Nomic CSV files.
     """
     rak.extract_rakdelen_info()
-    for rakdeel in rak.rakdelen:
-        if rakdeel.extracted_info is not None:
-            _apply_description(rakdeel, rakdeel.extracted_info)
     rak.classify_gebreken()
 
 

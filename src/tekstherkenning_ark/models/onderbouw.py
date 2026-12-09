@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 import pandas as pd
-from pydantic import computed_field
+from pydantic import Field, computed_field
 
 from tekstherkenning_ark.constants import GEM_PAAL_HOH_AFSTAND
 from tekstherkenning_ark.enums import (
@@ -60,7 +62,7 @@ class Onderbouw(RakBaseModel):
     # Elke paalrij bevat de bijbehorende palen. Te vinden in de meettabel funderingspalen (Bijlage 3).
     palen: list[Paal]
 
-    vloer: Vloer | None = None
+    vloer: Vloer = Field(default_factory=Vloer)
     onderloopsheidscherm: Onderloopsheidscherm | None = None
 
     # Af te leiden uit de constructiebeschrijving (paragraaf 5.x) of doorsnedetekening.
@@ -68,7 +70,7 @@ class Onderbouw(RakBaseModel):
     materiaal_fundering: MateriaalFundering | NietBeschikbaar = NietBeschikbaar.LEEG
 
     @classmethod
-    def from_nomic_df(cls, frame: pd.DataFrame) -> dict[str, "Onderbouw"]:
+    def from_nomic_df(cls, frame: pd.DataFrame) -> dict[str, Onderbouw]:
         """Create underbuilds and their nested components from Nomic rows.
 
         Parameters
@@ -95,7 +97,6 @@ class Onderbouw(RakBaseModel):
             if rakdeel_id in result:
                 raise ValueError(f"Multiple onderbouw rows found for rakdeel {rakdeel_id!r}")
 
-            vloer = None
             if "onderloopsheidscherm" in row:
                 onderloopsheidscherm = cls._parse_presence(row["onderloopsheidscherm"])
             else:
@@ -104,7 +105,6 @@ class Onderbouw(RakBaseModel):
             result[rakdeel_id] = cls(
                 kespen=[],
                 palen=[],
-                vloer=vloer,
                 onderloopsheidscherm=scherm,
                 **cls.nomic_model_values(row, fields),
             )
@@ -179,9 +179,7 @@ class Onderbouw(RakBaseModel):
     @property
     def aantal_aansluitingen(self) -> int:
         """Totaal aantal aansluitingen tussen palen en kespen in de onderbouw."""
-        return sum(
-            paal.aansluiting_status in [AansluitingStatus.GOED, AansluitingStatus.SLECHT] for paal in self.palen
-        )
+        return sum(paal.aansluiting_status in [AansluitingStatus.GOED, AansluitingStatus.SLECHT] for paal in self.palen)
 
     @computed_field
     @property

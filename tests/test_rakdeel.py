@@ -2,6 +2,13 @@ from unittest.mock import Mock
 
 import pytest
 
+from tekstherkenning_ark.enums import (
+    MateriaalBovenbouw,
+    MateriaalFundering,
+    MateriaalOnderbouw,
+    MateriaalVloer,
+    NietBeschikbaar,
+)
 from tekstherkenning_ark.llm_classifier import RAKDEEL_PROMPT
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import Scheur
@@ -9,10 +16,13 @@ from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.gekoppeld_gebrek import GekoppeldGebrek
 from tekstherkenning_ark.models.kesp import Kesp
 from tekstherkenning_ark.models.onderbouw import Onderbouw
+from tekstherkenning_ark.models.onderloopsheidscherm import Onderloopsheidscherm
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat, OnverwachtResultaatType
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rakdeel import Rakdeel
 from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
+from tekstherkenning_ark.models.toestand_onderdeel import ToestandOnderdeel
+from tekstherkenning_ark.models.vloer import Vloer
 
 
 def test_lengte_m_omschrijving(mock_rakdeel: Rakdeel):
@@ -45,6 +55,93 @@ def test_extract_info_uses_structured_extractor_and_stores_result(monkeypatch: p
         client=client,
         use_cache=False,
     )
+
+
+def test_extract_info_applies_description_to_components(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Apply extracted values to the model hierarchy without the Excel processing script."""
+    info = RakdeelInfo(
+        bouwjaar=1990,
+        lengte_rakdeel=12,
+        materiaal_fundering=MateriaalFundering.HOUT,
+        materiaal_onderbouw=MateriaalOnderbouw.BETON,
+        materiaal_bovenbouw=MateriaalBovenbouw.METSELWERK,
+        materiaal_vloer=MateriaalVloer.BETON,
+        nap_tot_bovenkant_vloer_cm=120,
+        bovenkant_deksteen_tot_nap_cm=80,
+        onderloopsheidscherm=True,
+    )
+    monkeypatch.setattr("tekstherkenning_ark.models.rakdeel.extract_model_from_text", Mock(return_value=info))
+    rakdeel = Rakdeel(rakdeel_id="A")
+
+    rakdeel.extract_info()
+
+    assert rakdeel.bouwjaar == 1990
+    assert rakdeel.lengte_m_omschrijving == 12
+    assert rakdeel.onderbouw.materiaal_fundering == MateriaalFundering.HOUT
+    assert rakdeel.onderbouw.materiaal == MateriaalOnderbouw.BETON
+    assert rakdeel.bovenbouw.materiaal == MateriaalBovenbouw.METSELWERK
+    assert rakdeel.bovenbouw.bovenkant_deksteen_cm_tov_nap == 80
+    assert rakdeel.onderbouw.vloer.materiaal == MateriaalVloer.BETON
+    assert rakdeel.onderbouw.vloer.bovenkant_vloer_cm_tov_nap == 120
+    assert isinstance(rakdeel.onderbouw.onderloopsheidscherm, Onderloopsheidscherm)
+
+
+def test_extract_info_preserves_existing_component_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fill missing values without replacing a floor, screen, or existing source data."""
+    floor_condition = ToestandOnderdeel(constructie_onderdeel="vloer", aangetast=True)
+    vloer = Vloer(materiaal=MateriaalVloer.HOUT, toestand_onderdelen=[floor_condition])
+    scherm = Onderloopsheidscherm(opmerkingen="Bestaande observatie")
+    rakdeel = Rakdeel(
+        rakdeel_id="A",
+        bouwjaar=1980,
+        lengte_m_omschrijving=7,
+        onderbouw=Onderbouw(palen=[], kespen=[], vloer=vloer, onderloopsheidscherm=scherm),
+    )
+    info = RakdeelInfo(
+        bouwjaar=1990,
+        lengte_rakdeel=12,
+        materiaal_vloer=MateriaalVloer.BETON,
+        nap_tot_bovenkant_vloer_cm=120,
+        onderloopsheidscherm=False,
+    )
+    monkeypatch.setattr("tekstherkenning_ark.models.rakdeel.extract_model_from_text", Mock(return_value=info))
+
+    rakdeel.extract_info()
+    rakdeel.extract_info()
+
+    assert rakdeel.bouwjaar == 1980
+    assert rakdeel.lengte_m_omschrijving == 7
+    assert rakdeel.onderbouw.vloer is vloer
+    assert vloer.materiaal == MateriaalVloer.HOUT
+    assert vloer.bovenkant_vloer_cm_tov_nap == 120
+    assert vloer.toestand_onderdelen == [floor_condition]
+    assert rakdeel.onderbouw.onderloopsheidscherm is scherm
+
+
+def test_extract_info_keeps_existing_screen_when_presence_is_true(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Do not replace an observed screen when the description also confirms it."""
+    scherm = Onderloopsheidscherm(opmerkingen="Bestaande observatie")
+    rakdeel = Rakdeel(rakdeel_id="A", onderbouw=Onderbouw(palen=[], kespen=[], onderloopsheidscherm=scherm))
+    info = RakdeelInfo(onderloopsheidscherm=True)
+    monkeypatch.setattr("tekstherkenning_ark.models.rakdeel.extract_model_from_text", Mock(return_value=info))
+
+    rakdeel.extract_info()
+
+    assert rakdeel.onderbouw.onderloopsheidscherm is scherm
+
+
+@pytest.mark.parametrize("presence", [False, NietBeschikbaar.LEEG, NietBeschikbaar.NIET_MEETBAAR])
+def test_extract_info_does_not_create_screen_without_positive_presence(
+    monkeypatch: pytest.MonkeyPatch, presence: bool | NietBeschikbaar
+) -> None:
+    """Keep the screen absent when its presence is false or unavailable."""
+    info = RakdeelInfo(onderloopsheidscherm=presence)
+    monkeypatch.setattr("tekstherkenning_ark.models.rakdeel.extract_model_from_text", Mock(return_value=info))
+    rakdeel = Rakdeel(rakdeel_id="A")
+
+    rakdeel.extract_info()
+
+    assert rakdeel.onderbouw.onderloopsheidscherm is None
 
 
 def test_lengte_m_afgeleid(mock_rakdeel: Rakdeel):

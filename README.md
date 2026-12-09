@@ -76,6 +76,10 @@ Een Excel-export van een onbewerkt ingelezen rak bevat daarom nog geen geclassif
 
 Het bestaande script `uv run python scripts\nomic_csv_to_excel.py --csv-dir <map>`
 verrijkt de omschrijvingen en classificeert de gebreken met de bestaande LLM-workflow.
+`rakdeel.extract_info()` en `rak.extract_rakdelen_info()` vullen ook de ontbrekende
+gegevens van het rakdeel, de bovenbouw en de onderbouw (inclusief de vloer) aan.
+Bestaande waarden en waarnemingen blijven behouden; een beschreven onderloopsheidscherm
+wordt aangemaakt als het nog ontbreekt.
 Elk individueel gebrek wordt als `GekoppeldGebrek` op het juiste onderdeel geplaatst in
 `gekoppelde_gebreken`. De wrapper bevat `gebrek` en `omschrijving`: een verwijzing naar
 het oorspronkelijke bronobject op het rakdeel. Bronnen worden niet gekopieerd of verplaatst.

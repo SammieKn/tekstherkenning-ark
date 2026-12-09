@@ -1,7 +1,19 @@
+import pandas as pd
+
+from tekstherkenning_ark.enums import AansluitingStatus, NietBeschikbaar, SchoorStand
 from tekstherkenning_ark.models.onderbouw import Onderbouw
-from tekstherkenning_ark.models.paal import Paal
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat, OnverwachtResultaatType
-from tekstherkenning_ark.enums import AansluitingStatus, SchoorStand, NietBeschikbaar
+from tekstherkenning_ark.models.paal import Paal
+from tekstherkenning_ark.models.vloer import Vloer
+
+
+def test_from_nomic_df_initializes_floor() -> None:
+    """Construct a usable floor when importing an underbuild from Nomic."""
+    frame = pd.DataFrame([{"rakdeel_id": "A", "materiaal": "", "materiaal_fundering": "", "opmerkingen": ""}])
+
+    onderbouw = Onderbouw.from_nomic_df(frame)["A"]
+
+    assert isinstance(onderbouw.vloer, Vloer)
 
 
 def test_percentage_ongewenste_schoorstand_geen(mock_onderbouw: Onderbouw):

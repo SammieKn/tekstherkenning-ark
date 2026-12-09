@@ -134,7 +134,7 @@ class Rakdeel(RakBaseModel):
         return str(self.rakdeel_id)
 
     def extract_info(self, client: AzureOpenAI | None = None, use_cache: bool = True) -> RakdeelInfo:
-        """Extract and store structured information from this Rakdeel's description.
+        """Extract and apply structured information from this Rakdeel's description.
 
         Parameters
         ----------
@@ -147,6 +147,10 @@ class Rakdeel(RakBaseModel):
         -------
         RakdeelInfo
             Extracted information stored on this Rakdeel.
+
+        Notes
+        -----
+        Existing values and component observations take precedence over extracted values.
         """
         self.extracted_info = extract_model_from_text(
             RakdeelInfo,
@@ -155,7 +159,53 @@ class Rakdeel(RakBaseModel):
             client=client,
             use_cache=use_cache,
         )
+        self._apply_description(self.extracted_info)
         return self.extracted_info
+
+    def _apply_description(self, description: RakdeelInfo) -> None:
+        """Fill missing fields from the extracted description.
+
+        Parameters
+        ----------
+        description : RakdeelInfo
+            Values extracted from the Rakdeel description.
+        """
+        if self.bouwjaar is None and isinstance(description.bouwjaar, int):
+            self.bouwjaar = description.bouwjaar
+        if (self.lengte_m_omschrijving is None or self.lengte_m_omschrijving is NietBeschikbaar.LEEG) and isinstance(
+            description.lengte_rakdeel, (float, int)
+        ):
+            self.lengte_m_omschrijving = float(description.lengte_rakdeel)
+
+        if (
+            self.onderbouw.materiaal is NietBeschikbaar.LEEG
+            and description.materiaal_onderbouw is not NietBeschikbaar.LEEG
+        ):
+            self.onderbouw.materiaal = description.materiaal_onderbouw
+        if (
+            self.onderbouw.materiaal_fundering is NietBeschikbaar.LEEG
+            and description.materiaal_fundering is not NietBeschikbaar.LEEG
+        ):
+            self.onderbouw.materiaal_fundering = description.materiaal_fundering
+        if (
+            self.bovenbouw.materiaal is NietBeschikbaar.LEEG
+            and description.materiaal_bovenbouw is not NietBeschikbaar.LEEG
+        ):
+            self.bovenbouw.materiaal = description.materiaal_bovenbouw
+        if self.bovenbouw.bovenkant_deksteen_cm_tov_nap is None and description.bovenkant_deksteen_cm is not None:
+            self.bovenbouw.bovenkant_deksteen_cm_tov_nap = description.bovenkant_deksteen_cm
+
+        extracted_vloer = Vloer.from_rakdeel_omschrijving(description)
+        vloer = self.onderbouw.vloer
+        if not isinstance(vloer, Vloer):
+            raise ValueError(f"Cannot apply description to invalid vloer in rakdeel {self.rakdeel_id!r}: {vloer!r}")
+        if vloer.materiaal is NietBeschikbaar.LEEG and extracted_vloer.materiaal is not NietBeschikbaar.LEEG:
+            vloer.materiaal = extracted_vloer.materiaal
+        if vloer.bovenkant_vloer_cm_tov_nap is None and extracted_vloer.bovenkant_vloer_cm_tov_nap is not None:
+            vloer.bovenkant_vloer_cm_tov_nap = extracted_vloer.bovenkant_vloer_cm_tov_nap
+
+        if self.onderbouw.onderloopsheidscherm is None:
+            self.onderbouw.onderloopsheidscherm = Onderloopsheidscherm.from_rakdeel_omschrijving(description)
 
     @computed_field
     @property
@@ -386,26 +436,29 @@ class Rakdeel(RakBaseModel):
                 kesp = next((item for item in self.onderbouw.kespen if item.kesp_nummer == kesp_id), None)
                 if kesp is not None:
                     return kesp
-                logger.warning(
-                    f"Gevonden kesp ID '{kesp_id}' in gebrekcodering zonder overeenkomende kesp in rakdeel."
-                )
+                logger.warning(f"Gevonden kesp ID '{kesp_id}' in gebrekcodering zonder overeenkomende kesp in rakdeel.")
             paal_id = get_paal_id(codering)
             if paal_id:
                 paal = next((item for item in self.onderbouw.palen if item.paal_nummer == paal_id), None)
                 if paal is not None:
                     return paal
-                logger.warning(
-                    f"Gevonden paal ID '{paal_id}' in gebrekcodering zonder overeenkomende paal in rakdeel."
-                )
+                logger.warning(f"Gevonden paal ID '{paal_id}' in gebrekcodering zonder overeenkomende paal in rakdeel.")
             return self.onderbouw
+
         if isinstance(gebrek, (Scheur, LokaalVerdwenenMetselwerk, GrondVoerendGat, BuikInWand, Scheefstand)):
             return self.bovenbouw
+
         if isinstance(gebrek, OnderloopsheidschermBeschadigd):
-            if self.onderbouw.onderloopsheidscherm is not None:
-                return self.onderbouw.onderloopsheidscherm
-            return self.onderbouw
+            if self.onderbouw.onderloopsheidscherm is None:
+                logger.warning("Onderloopsheidscherm ontbreekt, wordt aangemaakt vanwege vondst gebrek")
+                self.onderbouw.onderloopsheidscherm = Onderloopsheidscherm()
+
+            return self.onderbouw.onderloopsheidscherm
+
         if isinstance(gebrek, VloerBeschadigd):
-            return self.onderbouw
+            return self.onderbouw.vloer
+
         if isinstance(gebrek, OnbekendGebrek):
             return self
+
         raise ValueError(f"No destination configured for defect type {type(gebrek).__name__}")
