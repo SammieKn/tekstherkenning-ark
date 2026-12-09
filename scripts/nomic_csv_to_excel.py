@@ -30,14 +30,11 @@ from tekstherkenning_ark.export_utils import (
     RAK_TABLE_NAME,
     RAKDEEL_TABLE_NAME,
     TOESTANDBEPALINGEN_TABLE_NAME,
-    gebrek_rows_from_source,
     gebreken_dataframes,
-    haal_rakdeel_id_en_model_pad,
     write_excel_dataframes,
 )
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.rak import Rak
-from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 from tekstherkenning_ark.models.rakdeel import Rakdeel
 from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 from tekstherkenning_ark.models.vloer import Vloer
@@ -218,27 +215,7 @@ def _get_gebreken_rows(rak: Rak) -> list[dict[str, object]]:
     list[dict[str, object]]
         Rows containing the source description and one classified defect each.
     """
-    rows = []
-    pending: list[tuple[RakBaseModel, str]] = [(rak, "")]
-    visited: set[int] = set()
-    while pending:
-        owner, parent_path = pending.pop()
-        if id(owner) in visited:
-            continue
-        owner_path = f"{parent_path}/{owner.identifier}" if parent_path else owner.identifier
-        visited.add(id(owner))
-        rakdeel_id, model_pad = haal_rakdeel_id_en_model_pad(owner_path)
-
-        for description in owner.gebreksomschrijvingen:
-            if description.extracted_gebreken is None:
-                raise ValueError(f"Gebrekomschrijving {description.codering!r} has not been classified yet.")
-            source_fields = description.model_dump(mode="python", exclude={"extracted_gebreken", "gebrek_type"})
-            source_fields.update(rak_id=rak.raknaam, rakdeel_id=rakdeel_id, model_pad=model_pad)
-            rows.extend(gebrek_rows_from_source(source_fields, description.extracted_gebreken))
-
-        pending.extend((child, owner_path) for child in reversed(owner.children))
-
-    return rows
+    return rak._get_gebreken_rows()
 
 
 def export_rak_to_excel(rak: Rak, output_dir: Path | None) -> Path:

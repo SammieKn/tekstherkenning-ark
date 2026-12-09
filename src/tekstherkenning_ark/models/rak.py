@@ -15,6 +15,7 @@ from tekstherkenning_ark.export_utils import (
     NOMIC_DOCUMENT_TABLE_NAME,
     NOMIC_SAMENVATTING_TABLE_NAME,
     NOMIC_WIJZIGINGEN_TABLE_NAME,
+    gebrek_rows_from_source,
     haal_rakdeel_id_en_model_pad,
     remove_collection_fields,
     remove_onverwacht_resultaat_from_table_rows,
@@ -27,6 +28,7 @@ from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import Gebrek
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving, GebrekVariant
+from tekstherkenning_ark.models.gekoppeld_gebrek import GekoppeldGebrek
 from tekstherkenning_ark.models.houtmonster import Houtmonster
 from tekstherkenning_ark.models.kesp import Kesp
 from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
@@ -218,36 +220,15 @@ class Rak(RakBaseModel):
             rakdeel.toestand_onderdelen.extend(toestanden)
             rakdeel.assign_toestandsbepalingen_to_children()
 
-        # Place defect descriptions on their referenced component or nearest known owner.
-        for (rakdeel_id, model_pad, component_id), omschrijvingen in gebrek_omschrijvingen_by_target.items():
+        # Source tables belong to a rakdeel; classified defects are assigned separately.
+        for (rakdeel_id, _model_pad, _component_id), omschrijvingen in gebrek_omschrijvingen_by_target.items():
             rakdeel = rakdeel_by_id.get(rakdeel_id)
             if rakdeel is None:
                 rak.gebreksomschrijvingen.extend(omschrijvingen)
                 if rakdeel_id:
                     logger.warning(f"Gebreken refer to unknown rakdeel {rakdeel_id!r}; assigned to Rak")
                 continue
-            if model_pad in {"", "rakdeel"}:
-                rakdeel.gebreksomschrijvingen.extend(omschrijvingen)
-            elif model_pad == "bovenbouw":
-                rakdeel.bovenbouw.gebreksomschrijvingen.extend(omschrijvingen)
-            elif model_pad == "onderbouw":
-                rakdeel.onderbouw.gebreksomschrijvingen.extend(omschrijvingen)
-            elif model_pad == "onderbouw/vloer" and rakdeel.onderbouw.vloer is not None:
-                rakdeel.onderbouw.vloer.gebreksomschrijvingen.extend(omschrijvingen)
-            elif model_pad == "onderbouw/onderloopsheidscherm" and rakdeel.onderbouw.onderloopsheidscherm is not None:
-                rakdeel.onderbouw.onderloopsheidscherm.gebreksomschrijvingen.extend(omschrijvingen)
-            elif model_pad == "onderbouw/palen":
-                paal = paal_by_key.get((rakdeel_id, component_id))
-                (paal.gebreksomschrijvingen if paal else rakdeel.gebreksomschrijvingen).extend(omschrijvingen)
-            elif model_pad == "onderbouw/kespen":
-                kesp = next(
-                    (item for item in rakdeel.onderbouw.kespen if item.kesp_nummer == component_id),
-                    None,
-                )
-                (kesp.gebreksomschrijvingen if kesp else rakdeel.gebreksomschrijvingen).extend(omschrijvingen)
-            else:
-                rakdeel.gebreksomschrijvingen.extend(omschrijvingen)
-                logger.warning(f"Unknown model_pad {model_pad!r}; assigned defects to rakdeel {rakdeel_id!r}")
+            rakdeel.gebreksomschrijvingen.extend(omschrijvingen)
 
         return rak
 
@@ -271,21 +252,27 @@ class Rak(RakBaseModel):
             list(executor.map(extract_info, self.rakdelen))
 
     def classify_gebreken(self) -> None:
-        """Classify unprocessed defect descriptions throughout this Rak.
+        """Classify pending descriptions and route their defects within each rakdeel.
 
         Raises
         ------
         ValueError
-            If the storage union does not cover all concrete Gebrek subtypes.
+            If the storage union does not cover all concrete Gebrek subtypes, or
+            all descriptions have already been classified.
         """
         _validate_gebrek_subtype_coverage()
-        owners = list(self._walk_hierarchy())
+        owners = [self, *self.rakdelen]
         pending_descriptions = [
             description
             for owner in owners
             for description in owner.gebreksomschrijvingen
             if description.extracted_gebreken is None
         ]
+        if not pending_descriptions:
+            classified = next((description for owner in owners for description in owner.gebreksomschrijvingen), None)
+            if classified is not None:
+                raise ValueError(f"Gebrekomschrijving {classified.codering!r} has already been classified.")
+            return
 
         def classify_description(description: GebrekOmschrijving) -> list[GebrekVariant]:
             """Classify one pending defect description."""
@@ -302,6 +289,14 @@ class Rak(RakBaseModel):
                 executor.map(classify_description, pending_descriptions),
             ):
                 description.extracted_gebreken = extracted_gebreken
+
+        for rakdeel in self.rakdelen:
+            rakdeel.assign_overige_gebreken_to_children(rakdeel.gebreksomschrijvingen)
+        self.gekoppelde_gebreken = [
+            GekoppeldGebrek(omschrijving=description, gebrek=gebrek)
+            for description in self.gebreksomschrijvingen
+            for gebrek in description.extracted_gebreken or []
+        ]
 
     @property
     def identifier(self) -> str:
@@ -415,17 +410,7 @@ class Rak(RakBaseModel):
                     sheets_geschreven += 1
 
             # Sheet: Gebreken per type
-            gebreken_per_type: dict[str, list[dict]] = {}
-            for rakdeel_id, gebrek in self.alle_gebreken:
-                type_naam = type(gebrek).__name__
-                if type_naam not in gebreken_per_type:
-                    gebreken_per_type[type_naam] = []
-                gebrek_dict = gebrek.model_dump()
-                gebrek_dict["rakdeel_id"] = rakdeel_id
-                gebreken_per_type[type_naam].append(gebrek_dict)
-
-            for type_naam, gebreken_list in gebreken_per_type.items():
-                df = pd.DataFrame(gebreken_list)
+            for type_naam, df in self._get_gebreken_per_type_dfs().items():
                 # Zet rakdeel_id als eerste kolom
                 kolommen = ["rakdeel_id"] + [k for k in df.columns if k != "rakdeel_id"]
                 df = df[kolommen]
@@ -496,7 +481,9 @@ class Rak(RakBaseModel):
                     k for k in df_houtmonsters.columns if k not in ["rakdeel_id", "paal_nummer_ref"]
                 ]
                 df_houtmonsters = df_houtmonsters[kolommen]
-                remove_unsafe_values_for_excel(df_houtmonsters).to_excel(writer, sheet_name="Houtmonsters", index=False)
+                remove_unsafe_values_for_excel(df_houtmonsters).to_excel(
+                    writer, sheet_name="Houtmonsters", index=False
+                )
                 sheets_geschreven += 1
 
             # Sheet: Boorweerstandsmetingen
@@ -635,19 +622,7 @@ class Rak(RakBaseModel):
     def _get_gebreken_df(self) -> pd.DataFrame:
         """Genereer een DataFrame tabel met gebrek data"""
 
-        rows = []
-        for pad, gebrek in self.alle_gebreken:
-            rakdeel_id, model_pad = haal_rakdeel_id_en_model_pad(pad)
-            gebrek_type = type(gebrek).__name__
-            gebrek_row = {
-                "rak_id": self.raknaam,
-                "rakdeel_id": rakdeel_id,
-                "model_pad": model_pad,
-                "gebrek_type": gebrek_type,
-                **remove_collection_fields(gebrek.model_dump(mode="python")),
-            }
-            rows.append(gebrek_row)
-
+        rows = self._get_gebreken_rows()
         rows = remove_onverwacht_resultaat_from_table_rows(rows)
         return pd.DataFrame(rows).replace("\n", " ", regex=True)
 
@@ -655,16 +630,11 @@ class Rak(RakBaseModel):
         """Genereer DataFrame tabellen per gebrek type"""
 
         gebreken_per_type: dict[str, list[dict]] = {}
-        for pad, gebrek in self.alle_gebreken:
-            rakdeel_id, model_pad = haal_rakdeel_id_en_model_pad(pad)
-            gebrek_type = type(gebrek).__name__
-            gebrek_row = {
-                "rak_id": self.raknaam,
-                "rakdeel_id": rakdeel_id,
-                "model_pad": model_pad,
-                **remove_collection_fields(gebrek.model_dump(mode="python")),
-            }
-
+        for row in self._get_gebreken_rows():
+            gebrek_type = row["gebrek_type"]
+            if not isinstance(gebrek_type, str):
+                continue
+            gebrek_row = {key: value for key, value in row.items() if key != "gebrek_type"}
             if gebrek_type not in gebreken_per_type:
                 gebreken_per_type[gebrek_type] = []
             gebreken_per_type[gebrek_type].append(gebrek_row)
@@ -676,6 +646,39 @@ class Rak(RakBaseModel):
             gebreken_dfs[gebrek_type] = df
 
         return gebreken_dfs
+
+    def _get_gebreken_rows(self) -> list[dict[str, object]]:
+        """Flatten assigned defects with their source text for Excel.
+
+        Returns
+        -------
+        list[dict[str, object]]
+            One row per linked defect, plus rows for empty classifications.
+
+        Raises
+        ------
+        ValueError
+            If a source description has not been classified.
+        """
+        rows: list[dict[str, object]] = []
+        pending: list[tuple[RakBaseModel, str]] = [(self, "")]
+        while pending:
+            owner, prefix = pending.pop()
+            path = f"{prefix}/{owner.identifier}" if prefix else owner.identifier
+            rakdeel_id, model_pad = haal_rakdeel_id_en_model_pad(path)
+            for gekoppeld in owner.gekoppelde_gebreken:
+                source = gekoppeld.omschrijving.model_dump(exclude={"extracted_gebreken", "gebrek_type"})
+                source.update(rak_id=self.raknaam, rakdeel_id=rakdeel_id, model_pad=model_pad)
+                rows.extend(gebrek_rows_from_source(source, [gekoppeld.gebrek]))
+            for description in owner.gebreksomschrijvingen:
+                if description.extracted_gebreken is None:
+                    raise ValueError(f"Gebrekomschrijving {description.codering!r} has not been classified yet.")
+                if not description.extracted_gebreken:
+                    source = description.model_dump(exclude={"extracted_gebreken", "gebrek_type"})
+                    source.update(rak_id=self.raknaam, rakdeel_id=rakdeel_id, model_pad=model_pad)
+                    rows.extend(gebrek_rows_from_source(source, []))
+            pending.extend((child, path) for child in reversed(owner.children))
+        return rows
 
     def _get_toestandsbepalingen_df(self) -> pd.DataFrame:
         """Genereer een DataFrame tabel met toestandsbepalingen data"""

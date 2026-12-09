@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.models.gebrek import OnderloopsheidschermBeschadigd
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
+from tekstherkenning_ark.models.gekoppeld_gebrek import GekoppeldGebrek
 from tekstherkenning_ark.models.onderloopsheidscherm import Onderloopsheidscherm
 from tekstherkenning_ark.models.toestand_onderdeel import ToestandOnderdeel
 
@@ -100,12 +101,15 @@ class TestIsBeschadigd:
     def test_beschadigd_met_gebrek(self):
         """Test dat is_beschadigd True is als er een gebrek aanwezig is."""
         scherm = Onderloopsheidscherm(
-            gebreksomschrijvingen=[
-                GebrekOmschrijving(
-                    codering="GS1",
-                    omschrijving="Schade aan scherm",
-                    figuurnummer="F1",
-                    extracted_gebreken=[OnderloopsheidschermBeschadigd()],
+            gekoppelde_gebreken=[
+                GekoppeldGebrek(
+                    omschrijving=GebrekOmschrijving(
+                        codering="GS1",
+                        omschrijving="Schade aan scherm",
+                        figuurnummer="F1",
+                        extracted_gebreken=[OnderloopsheidschermBeschadigd()],
+                    ),
+                    gebrek=OnderloopsheidschermBeschadigd(),
                 )
             ]
         )
@@ -127,12 +131,15 @@ class TestIsBeschadigd:
     def test_beschadigd_met_zowel_gebrek_als_toestand(self):
         """Test dat is_beschadigd True is als zowel gebreken als toestand_onderdelen aanwezig zijn."""
         scherm = Onderloopsheidscherm(
-            gebreksomschrijvingen=[
-                GebrekOmschrijving(
-                    codering="GS1",
-                    omschrijving="Schade aan scherm",
-                    figuurnummer="F1",
-                    extracted_gebreken=[OnderloopsheidschermBeschadigd()],
+            gekoppelde_gebreken=[
+                GekoppeldGebrek(
+                    omschrijving=GebrekOmschrijving(
+                        codering="GS1",
+                        omschrijving="Schade aan scherm",
+                        figuurnummer="F1",
+                        extracted_gebreken=[OnderloopsheidschermBeschadigd()],
+                    ),
+                    gebrek=OnderloopsheidschermBeschadigd(),
                 )
             ],
             toestand_onderdelen=[maak_toestand_onderdeel(aangetast=True)],

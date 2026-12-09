@@ -6,6 +6,7 @@ from tekstherkenning_ark.enums import AansluitingStatus, MateriaalVloer, SchoorS
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import Scheur
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
+from tekstherkenning_ark.models.gekoppeld_gebrek import GekoppeldGebrek
 from tekstherkenning_ark.models.kesp import Kesp
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
@@ -30,7 +31,8 @@ def test_clear_classified_gebreken_preserves_source_descriptions_and_clears_unas
         figuurnummer="1",
         extracted_gebreken=[Scheur()],
     )
-    unassigned.gebreksomschrijvingen.append(source)
+    rak.gebreksomschrijvingen.append(source)
+    unassigned.gekoppelde_gebreken.append(GekoppeldGebrek(omschrijving=source, gebrek=source.extracted_gebreken[0]))
     assert unassigned.gebreken
     assert rak.alle_gebreken
 
@@ -38,9 +40,8 @@ def test_clear_classified_gebreken_preserves_source_descriptions_and_clears_unas
 
     with pytest.raises(ValueError, match="has not been classified"):
         _ = rak.alle_gebreken
-    with pytest.raises(ValueError, match="has not been classified"):
-        _ = unassigned.gebreken
-    assert unassigned.gebreksomschrijvingen[-1] is source
+    assert unassigned.gebreken == []
+    assert rak.gebreksomschrijvingen[-1] is source
     assert source.extracted_gebreken is None
 
 
@@ -106,10 +107,10 @@ def test_rak_alle_gebreken(mock_rak_with_gebreken: Rak):
 
     # Verify the source codes remain on their respective owners.
     rakdeel = rak.rakdelen[0]
-    assert rakdeel.bovenbouw.gebreksomschrijvingen[0].codering == "GM1"
-    assert rakdeel.onderbouw.palen[0].gebreksomschrijvingen[0].codering == "GP1"
-    assert rakdeel.onderbouw.kespen[5].gebreksomschrijvingen[0].codering == "GK1"
-    assert rakdeel.gebreksomschrijvingen[0].codering == "GR1"
+    assert rakdeel.bovenbouw.gekoppelde_gebreken[0].omschrijving.codering == "GM1"
+    assert rakdeel.onderbouw.palen[0].gekoppelde_gebreken[0].omschrijving.codering == "GP1"
+    assert rakdeel.onderbouw.kespen[5].gekoppelde_gebreken[0].omschrijving.codering == "GK1"
+    assert rakdeel.gekoppelde_gebreken[0].omschrijving.codering == "GR1"
 
     # Verify paths are properly formatted.
     paths = [path for path, g in alle_gebreken]
@@ -127,7 +128,7 @@ def test_bovenbouw_alle_gebreken(mock_rak_with_gebreken: Rak):
     # Bovenbouw has 1 gebrek and no children
     assert len(alle_gebreken) == 1
     path, _ = alle_gebreken[0]
-    assert rak.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].codering == "GM1"
+    assert rak.rakdelen[0].bovenbouw.gekoppelde_gebreken[0].omschrijving.codering == "GM1"
     assert path == "bovenbouw"
 
 
@@ -326,7 +327,7 @@ def test_gebreken_path_from_paal(mock_rak_with_gebreken: Rak):
 
     assert len(alle_gebreken) == 1
     path, _ = alle_gebreken[0]
-    assert paal.gebreksomschrijvingen[0].codering == "GP1"
+    assert paal.gekoppelde_gebreken[0].omschrijving.codering == "GP1"
     assert path == "P1.1"
 
 

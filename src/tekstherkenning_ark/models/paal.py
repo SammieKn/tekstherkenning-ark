@@ -36,7 +36,7 @@ class Paal(RakBaseModel):
         aansluiting_status: Status van de aansluiting paal-kesp of paal-vloer.
         positionering_aansluiting_cm: Positionering van de aansluiting in cm.
         houtmonsters: Lijst van houtmonsters genomen uit deze paal.
-        gebreksomschrijvingen: Lijst van gebrekbeschrijvingen (inherited from RakBaseModel).
+        gekoppelde_gebreken: Gebreken met een verwijzing naar hun bron op het rakdeel.
         opmerkingen: Eventuele opmerkingen (inherited from RakBaseModel).
 
     Properties (berekend):

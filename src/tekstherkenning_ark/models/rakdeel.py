@@ -14,15 +14,17 @@ from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import (
     BuikInWand,
-    Gebrek,
     GrondVoerendGat,
     LokaalVerdwenenMetselwerk,
+    OnbekendGebrek,
     OnderloopsheidschermBeschadigd,
+    Scheefstand,
     Scheur,
     ScheurHout,
-    ScheurMetselwerk,
+    VloerBeschadigd,
 )
-from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving, GebrekVariant
+from tekstherkenning_ark.models.gekoppeld_gebrek import GekoppeldGebrek
 from tekstherkenning_ark.models.kesp import Kesp
 from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.onderbouw import Onderbouw
@@ -287,53 +289,6 @@ class Rakdeel(RakBaseModel):
             self.assign_toestandsbepalingen_to_children()
 
     @staticmethod
-    def assign_gebreken_to_palen_kespen(
-        gebreksomschrijvingen: list[GebrekOmschrijving],
-        palen_dict: dict[str, list[Paal]],
-        kespen_dict: dict[str, list[Kesp]],
-    ) -> list[GebrekOmschrijving]:
-        """Assign defect descriptions to piles or crossbeams based on their source coding."""
-        overige_omschrijvingen = []
-
-        for omschrijving in gebreksomschrijvingen:
-
-            kesp = None
-            paal = None
-
-            # Probeer eerst aan kespen toe te wijzen
-            kesp_id = get_kesp_id(omschrijving.codering)
-            if kesp_id:
-                for kesp_list in kespen_dict.values():
-                    kesp = next((k for k in kesp_list if k.kesp_nummer == kesp_id), None)
-                    if kesp:
-                        kesp.gebreksomschrijvingen.append(omschrijving)
-                        break
-                if not kesp:
-                    logger.warning(
-                        f"Gevonden kesp ID '{kesp_id}' in gebrekcodering zonder overeenkomende kesp in rakdeel."
-                    )
-
-            # Probeer dan aan palen toe te wijzen
-            if not kesp:
-                paal_id = get_paal_id(omschrijving.codering)
-                if paal_id:
-                    for paal_list in palen_dict.values():
-                        paal = next((p for p in paal_list if p.paal_nummer == paal_id), None)
-                        if paal:
-                            paal.gebreksomschrijvingen.append(omschrijving)
-                            break
-                    if not paal:
-                        logger.warning(
-                            f"Gevonden paal ID '{paal_id}' in gebrekcodering zonder overeenkomende paal in rakdeel."
-                        )
-
-            # Als de omschrijving niet is toegewezen, geef deze terug als overige omschrijving.
-            if paal is None and kesp is None:
-                overige_omschrijvingen.append(omschrijving)
-
-        return overige_omschrijvingen
-
-    @staticmethod
     def get_for_constructie_naam(rakdeel_id: str, obj_dict: dict[str, list[T]]) -> list[T]:
         """Haalt een lijst van objecten (Paal of Kesp) op voor dit rakdeel op basis van de constructie naam."""
 
@@ -376,26 +331,81 @@ class Rakdeel(RakBaseModel):
         self.toestand_onderdelen = rakdeel_toestand_onderdelen
 
     def assign_overige_gebreken_to_children(self, omschrijvingen: list[GebrekOmschrijving]) -> None:
-        """Assign source descriptions to a child based on their extracted defect types.
+        """Assign linked defects without moving or copying their source descriptions.
 
         Parameters
         ----------
         omschrijvingen : list[GebrekOmschrijving]
-            Defect source descriptions with completed extraction results.
-        """
+            Source descriptions on this rakdeel with completed extraction results.
 
-        bovenbouw_types = (Scheur, ScheurMetselwerk, LokaalVerdwenenMetselwerk, GrondVoerendGat, BuikInWand)
+        Raises
+        ------
+        ValueError
+            If a description is unclassified or a defect type has no destination.
+        """
+        assignments: list[tuple[RakBaseModel, GekoppeldGebrek]] = []
         for omschrijving in omschrijvingen:
             if omschrijving.extracted_gebreken is None:
                 raise ValueError(f"Gebrekomschrijving {omschrijving.codering!r} has not been classified yet.")
 
-            extracted = omschrijving.extracted_gebreken
-            if extracted and all(isinstance(gebrek, bovenbouw_types) for gebrek in extracted):
-                self.bovenbouw.gebreksomschrijvingen.append(omschrijving)
-            elif extracted and all(isinstance(gebrek, OnderloopsheidschermBeschadigd) for gebrek in extracted):
-                if self.onderbouw.onderloopsheidscherm:
-                    self.onderbouw.onderloopsheidscherm.gebreksomschrijvingen.append(omschrijving)
-                else:
-                    self.gebreksomschrijvingen.append(omschrijving)
-            else:
-                self.gebreksomschrijvingen.append(omschrijving)
+            for gebrek in omschrijving.extracted_gebreken:
+                target = self._gebrek_target(gebrek, omschrijving.codering)
+                assignments.append((target, GekoppeldGebrek(omschrijving=omschrijving, gebrek=gebrek)))
+
+        source_ids = {id(omschrijving) for omschrijving in omschrijvingen}
+        for node in self._walk_hierarchy():
+            node.gekoppelde_gebreken[:] = [
+                gekoppeld for gekoppeld in node.gekoppelde_gebreken if id(gekoppeld.omschrijving) not in source_ids
+            ]
+        for target, gekoppeld in assignments:
+            target.gekoppelde_gebreken.append(gekoppeld)
+
+    def _gebrek_target(self, gebrek: GebrekVariant, codering: str) -> RakBaseModel:
+        """Find the destination for one classified defect.
+
+        Parameters
+        ----------
+        gebrek : GebrekVariant
+            Classified defect to assign.
+        codering : str
+            Source coding used to find a pile or crossbeam.
+
+        Returns
+        -------
+        RakBaseModel
+            Destination component.
+
+        Raises
+        ------
+        ValueError
+            If no destination is configured for the defect type.
+        """
+        if isinstance(gebrek, ScheurHout):
+            kesp_id = get_kesp_id(codering)
+            if kesp_id:
+                kesp = next((item for item in self.onderbouw.kespen if item.kesp_nummer == kesp_id), None)
+                if kesp is not None:
+                    return kesp
+                logger.warning(
+                    f"Gevonden kesp ID '{kesp_id}' in gebrekcodering zonder overeenkomende kesp in rakdeel."
+                )
+            paal_id = get_paal_id(codering)
+            if paal_id:
+                paal = next((item for item in self.onderbouw.palen if item.paal_nummer == paal_id), None)
+                if paal is not None:
+                    return paal
+                logger.warning(
+                    f"Gevonden paal ID '{paal_id}' in gebrekcodering zonder overeenkomende paal in rakdeel."
+                )
+            return self.onderbouw
+        if isinstance(gebrek, (Scheur, LokaalVerdwenenMetselwerk, GrondVoerendGat, BuikInWand, Scheefstand)):
+            return self.bovenbouw
+        if isinstance(gebrek, OnderloopsheidschermBeschadigd):
+            if self.onderbouw.onderloopsheidscherm is not None:
+                return self.onderbouw.onderloopsheidscherm
+            return self.onderbouw
+        if isinstance(gebrek, VloerBeschadigd):
+            return self.onderbouw
+        if isinstance(gebrek, OnbekendGebrek):
+            return self
+        raise ValueError(f"No destination configured for defect type {type(gebrek).__name__}")

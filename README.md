@@ -69,15 +69,31 @@ aangemaakt als die nog niet bestaat. Een classificatiefout wordt gemeld en lever
 
 ### Nomic CSV-bestanden
 
-`Rak.from_nomic_csvs(csv_dir)` leest de oorspronkelijke gebrekomschrijvingen in op de
-bijbehorende onderdelen, zonder een LLM aan te roepen. De bronrijen staan in
-`gebreksomschrijvingen`; `gebreken` bevat alleen resultaten die later zijn toegevoegd.
+`Rak.from_nomic_csvs(csv_dir)` leest de oorspronkelijke gebrekomschrijvingen in op het
+bijbehorende rakdeel, zonder een LLM aan te roepen. De bronrijen blijven in
+`rakdeel.gebreksomschrijvingen`; bronnen zonder bekend rakdeel blijven op het rak.
 Een Excel-export van een onbewerkt ingelezen rak bevat daarom nog geen geclassificeerde gebreken.
 
 Het bestaande script `uv run python scripts\nomic_csv_to_excel.py --csv-dir <map>`
 verrijkt de omschrijvingen en classificeert de gebreken met de bestaande LLM-workflow.
-Als er al gebreken aanwezig zijn, moet je eerst `rak.clear_classified_gebreken()`
-aanroepen. Dit verwijdert de gebreken in de hele hiërarchie, maar bewaart de bronrijen.
+Elk individueel gebrek wordt als `GekoppeldGebrek` op het juiste onderdeel geplaatst in
+`gekoppelde_gebreken`. De wrapper bevat `gebrek` en `omschrijving`: een verwijzing naar
+het oorspronkelijke bronobject op het rakdeel. Bronnen worden niet gekopieerd of verplaatst.
+De property `gebreken` geeft de onderliggende gebrekmodellen terug voor berekeningen.
+De LLM krijgt alleen de gebrekmodellen; de wrapper wordt lokaal aangemaakt.
+
+`ScheurHout` gaat naar de bijbehorende paal of kesp als de codering overeenkomt, en anders
+naar de onderbouw. `Scheefstand` gaat naar de bovenbouw; `VloerBeschadigd` naar de onderbouw.
+Schade aan een ontbrekend onderloopsheidscherm blijft op de onderbouw.
+Onbekende gebreken blijven op het rakdeel. Excel bevat een vlakke rij per gebrek met de
+bronomschrijving en het pad van het toegewezen onderdeel, zonder wrapperkolommen.
+
+Een nieuwe classificatie verwerkt alleen nog niet geclassificeerde omschrijvingen en
+geeft een fout als alle omschrijvingen al zijn geclassificeerd.
+`rak.clear_classified_gebreken()` verwijdert de classificaties en gekoppelde gebreken,
+maar bewaart de oorspronkelijke bronobjecten. Daarna kan opnieuw worden geclassificeerd.
+Gedeelde objectreferenties worden niet hersteld bij een JSON-roundtrip; dat valt buiten
+deze in-memory- en Excel-workflow.
 
 ### Alleen gebrekomschrijvingen classificeren
 

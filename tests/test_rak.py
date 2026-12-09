@@ -376,12 +376,13 @@ def test_from_nomic_csvs_builds_rak_hierarchy_and_source_descriptions(tmp_path: 
     assert rakdeel.bron == "rakdelenbron"
     assert rakdeel.onderbouw.palen[0].paal_nummer == "P1.1"
     assert rakdeel.onderbouw.palen[0].bron_rij == "P1.1 | 200 | 210"
-    paal_gebrek = rakdeel.onderbouw.palen[0].gebreksomschrijvingen[0]
+    paal_gebrek = rakdeel.gebreksomschrijvingen[1]
     assert paal_gebrek.codering == "TESTRAK/P1.1/GB"
     assert paal_gebrek.nomic_gebrek_type == "Aantasting"
     assert paal_gebrek.citaat == "Een paalcitaat."
     assert rakdeel.onderbouw.kespen[0].kesp_nummer == "K1"
-    assert rakdeel.bovenbouw.gebreksomschrijvingen[0].nomic_gebrek_type == "ScheurMetselwerk"
+    assert rakdeel.gebreksomschrijvingen[0].nomic_gebrek_type == "ScheurMetselwerk"
+    assert all(not owner.gebreksomschrijvingen for owner in rakdeel._walk_hierarchy() if owner is not rakdeel)
     with pytest.raises(ValueError, match="has not been classified"):
         _ = rak.alle_gebreken
     assert rakdeel.bovenbouw.materiaal is NietBeschikbaar.LEEG
@@ -404,8 +405,8 @@ def test_from_nomic_csvs_builds_rak_hierarchy_and_source_descriptions(tmp_path: 
     )
     rak.classify_gebreken()
     restored = Rak.model_validate_json(rak.model_dump_json())
-    assert restored.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].citaat == "Een broncitaat."
-    assert restored.rakdelen[0].onderbouw.palen[0].gebreksomschrijvingen[0].codering == "TESTRAK/P1.1/GB"
+    assert restored.rakdelen[0].gebreksomschrijvingen[0].citaat == "Een broncitaat."
+    assert restored.rakdelen[0].gebreksomschrijvingen[1].codering == "TESTRAK/P1.1/GB"
     toestanden_df = rak._get_toestandsbepalingen_df()
     assert toestanden_df.loc[0, "bron"] == "toestandbron"
 
@@ -458,6 +459,8 @@ def test_from_nomic_csvs_keeps_unmatched_descriptions(tmp_path: Path) -> None:
 
     assert [source.omschrijving for source in rak.gebreksomschrijvingen] == ["Onbekend rakdeel"]
     assert [source.omschrijving for source in rak.rakdelen[0].gebreksomschrijvingen] == [
+        "Een generiek gebrek.",
+        "Een generiek paalgebrek.",
         "Onbekende paal",
         "Onbekend pad",
     ]
@@ -484,9 +487,9 @@ def test_nomic_cli_loads_and_classifies_before_export(tmp_path: Path, monkeypatc
 
     assert output_path.name.startswith("TESTRAK_")
     assert len(restored.alle_gebreken) == 2
-    assert restored.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].codering == "GB1"
+    assert restored.rakdelen[0].gebreksomschrijvingen[0].codering == "GB1"
     assert isinstance(restored.rakdelen[0].bovenbouw.gebreken[0], Scheur)
-    assert restored.rakdelen[0].bovenbouw.gebreksomschrijvingen[0].citaat == "Een broncitaat."
+    assert restored.rakdelen[0].bovenbouw.gekoppelde_gebreken[0].omschrijving.citaat == "Een broncitaat."
 
 
 def test_nomic_cli_does_not_export_on_classification_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -673,10 +676,8 @@ class TestRakToJson:
         """Round-trip source descriptions and extracted defects through JSON."""
         json_str = mock_rak_with_scheuren.model_dump_json(indent=2)
         actual_dict = json.loads(json_str)
-        serialized_descriptions = actual_dict["rakdelen"][0]["bovenbouw"]["gebreksomschrijvingen"]
-        serialized_defect_kinds = [
-            defect["kind"] for description in serialized_descriptions for defect in description["extracted_gebreken"]
-        ]
+        serialized_links = actual_dict["rakdelen"][0]["bovenbouw"]["gekoppelde_gebreken"]
+        serialized_defect_kinds = [gekoppeld["gebrek"]["kind"] for gekoppeld in serialized_links]
         expected_defect_kinds = [
             type(defect).__name__ for defect in mock_rak_with_scheuren.rakdelen[0].bovenbouw.gebreken
         ]

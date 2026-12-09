@@ -1,6 +1,7 @@
 from __future__ import annotations
+
 import pandas as pd
-from pydantic import computed_field
+from pydantic import SerializeAsAny, computed_field
 
 from tekstherkenning_ark.enums import MateriaalBovenbouw, NietBeschikbaar
 from tekstherkenning_ark.logger import get_logger
@@ -13,7 +14,6 @@ from tekstherkenning_ark.models.gebrek import (
     LokaalVerdwenenMetselwerk,
     Scheefstand,
     Scheur,
-    ScheurMetselwerk,
 )
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 
@@ -147,18 +147,30 @@ class Bovenbouw(RakBaseModel):
         """Check of er een Scheefstand gebrek is dat geassocieerd kan worden met een Scheur gebrek."""
         return len(self.scheefstand_met_scheur_in_wand) > 0
 
+    def _gebreken_met_codering(self) -> list[tuple[Gebrek, str]]:
+        """Return each classified defect with its source description's coding.
+
+        Returns
+        -------
+        list[tuple[Gebrek, str]]
+            Defects and their source codings.
+
+        """
+        return [(gekoppeld.gebrek, gekoppeld.omschrijving.codering) for gekoppeld in self.gekoppelde_gebreken]
+
     @computed_field
     @property
-    def scheefstand_met_scheur_in_wand(self) -> list[tuple[Scheefstand, Scheur]]:
+    def scheefstand_met_scheur_in_wand(self) -> list[tuple[Scheefstand, SerializeAsAny[Scheur]]]:
         """Returnt een list of tuples met Scheefstand gebreken en hun bijbehorende Scheur gebreken."""
-        scheefstand_gebreken = [gebrek for gebrek in self.gebreken if isinstance(gebrek, Scheefstand)]
-        scheur_gebreken = [gebrek for gebrek in self.gebreken if isinstance(gebrek, Scheur)]
+        gebreken = self._gebreken_met_codering()
+        scheefstand_gebreken = [(gebrek, code) for gebrek, code in gebreken if isinstance(gebrek, Scheefstand)]
+        scheur_gebreken = [(gebrek, code) for gebrek, code in gebreken if isinstance(gebrek, Scheur)]
 
         scheefstand_met_scheur = []
 
-        for scheefstand in scheefstand_gebreken:
-            for scheur in scheur_gebreken:
-                if scheefstand.codering == scheur.codering:
+        for scheefstand, scheefstand_code in scheefstand_gebreken:
+            for scheur, scheur_code in scheur_gebreken:
+                if scheefstand_code == scheur_code:
                     scheefstand_met_scheur.append((scheefstand, scheur))
                 elif all(
                     isinstance(value, float)
@@ -185,16 +197,17 @@ class Bovenbouw(RakBaseModel):
 
     @computed_field
     @property
-    def buik_met_scheur_in_wand(self) -> list[tuple[BuikInWand, Scheur]]:
+    def buik_met_scheur_in_wand(self) -> list[tuple[BuikInWand, SerializeAsAny[Scheur]]]:
         """Returnt een list of tuples met BuikInWand gebreken en hun bijbehorende Scheur gebreken."""
-        buik_in_wand_gebreken = [gebrek for gebrek in self.gebreken if isinstance(gebrek, BuikInWand)]
-        scheur_gebreken = [gebrek for gebrek in self.gebreken if isinstance(gebrek, Scheur)]
+        gebreken = self._gebreken_met_codering()
+        buik_in_wand_gebreken = [(gebrek, code) for gebrek, code in gebreken if isinstance(gebrek, BuikInWand)]
+        scheur_gebreken = [(gebrek, code) for gebrek, code in gebreken if isinstance(gebrek, Scheur)]
 
         buik_met_scheur = []
 
-        for buik in buik_in_wand_gebreken:
-            for scheur in scheur_gebreken:
-                if buik.codering == scheur.codering:
+        for buik, buik_code in buik_in_wand_gebreken:
+            for scheur, scheur_code in scheur_gebreken:
+                if buik_code == scheur_code:
                     buik_met_scheur.append((buik, scheur))
                 elif all(
                     isinstance(value, float)

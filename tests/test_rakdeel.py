@@ -6,6 +6,7 @@ from tekstherkenning_ark.llm_classifier import RAKDEEL_PROMPT
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import Scheur
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
+from tekstherkenning_ark.models.gekoppeld_gebrek import GekoppeldGebrek
 from tekstherkenning_ark.models.kesp import Kesp
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat, OnverwachtResultaatType
@@ -78,7 +79,8 @@ def test_lengte_m_afgeleid_no_hoh_afstand_cm(mock_rakdeel: Rakdeel):
     # In this case, we expect lengte_m_afgeleid to be an OnverwachtResultaat indicating that there is missing hoh_afstand_cm data for a paal.
     assert isinstance(mock_rakdeel.lengte_m_afgeleid, OnverwachtResultaat)
     assert (
-        mock_rakdeel.lengte_m_afgeleid.onverwacht_resultaat_type is OnverwachtResultaatType.ONDERLIGGENDE_DATA_INCORRECT
+        mock_rakdeel.lengte_m_afgeleid.onverwacht_resultaat_type
+        is OnverwachtResultaatType.ONDERLIGGENDE_DATA_INCORRECT
     )
     assert "Ontbrekende hoh_afstand_cm voor paal" in mock_rakdeel.lengte_m_afgeleid.details
 
@@ -109,7 +111,7 @@ def test_maximaal_aantal_scheuren_per_10_m(mock_rakdeel_with_scheuren: Rakdeel):
 def test_maximaal_aantal_scheuren_per_10_m_geen_scheuren(mock_rakdeel_with_scheuren: Rakdeel):
     """Test maximaal_aantal_scheuren_per_10_m when there are no scheuren."""
     # Remove all scheuren
-    mock_rakdeel_with_scheuren.bovenbouw.gebreksomschrijvingen = []
+    mock_rakdeel_with_scheuren.bovenbouw.gekoppelde_gebreken.clear()
 
     # Should return 0 since there are no scheuren to count
     assert mock_rakdeel_with_scheuren.bovenbouw.maximaal_aantal_scheuren_per_10_m == 0
@@ -118,7 +120,7 @@ def test_maximaal_aantal_scheuren_per_10_m_geen_scheuren(mock_rakdeel_with_scheu
 def test_maximaal_aantal_scheuren_per_10_m_none_afstand(mock_rakdeel_with_scheuren: Rakdeel):
     """Test maximaal_aantal_scheuren_per_10_m when get_consecutive_palen returns OnverwachtResultaat."""
     # Remove hoh_afstand_cm to trigger OnverwachtResultaat in get_consecutive_palen
-    mock_rakdeel_with_scheuren.bovenbouw.gebreksomschrijvingen[4].extracted_gebreken = []
+    mock_rakdeel_with_scheuren.bovenbouw.gekoppelde_gebreken.pop(4)
 
     result = mock_rakdeel_with_scheuren.bovenbouw.maximaal_aantal_scheuren_per_10_m
 
@@ -458,13 +460,16 @@ def test_vijf_slechte_kespen_naast_elkaar_gebrek(mock_rak_with_gebreken: Rak):
 
     # Maak K3 niet aangetast maar voeg een gebrek toe
     mock_rak_with_gebreken.rakdelen[0].onderbouw.kespen[2].is_aangetast = False
-    mock_rak_with_gebreken.rakdelen[0].onderbouw.kespen[2].gebreksomschrijvingen.append(
-        GebrekOmschrijving(
-            codering="GK1",
-            omschrijving="Beschadigd kesp",
-            figuurnummer="F2",
-            extracted_gebreken=[Scheur()],
-        )
+    source = GebrekOmschrijving(
+        codering="GK1",
+        omschrijving="Beschadigd kesp",
+        figuurnummer="F2",
+        extracted_gebreken=[Scheur()],
+    )
+    rakdeel = mock_rak_with_gebreken.rakdelen[0]
+    rakdeel.gebreksomschrijvingen.append(source)
+    rakdeel.onderbouw.kespen[2].gekoppelde_gebreken.append(
+        GekoppeldGebrek(omschrijving=source, gebrek=source.extracted_gebreken[0])
     )
 
     assert mock_rak_with_gebreken.rakdelen[0].vijf_slechte_kespen_naast_elkaar

@@ -12,6 +12,7 @@ from tekstherkenning_ark import utils
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.models.gebrek import Gebrek
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
+from tekstherkenning_ark.models.gekoppeld_gebrek import GekoppeldGebrek
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
 from tekstherkenning_ark.models.toestand_onderdeel import ToestandOnderdeel
 
@@ -45,6 +46,7 @@ class RakBaseModel(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     gebreksomschrijvingen: list[GebrekOmschrijving] = Field(default_factory=list)
+    gekoppelde_gebreken: list[GekoppeldGebrek] = Field(default_factory=list)
     opmerkingen: str = ""
     toestand_onderdelen: list[ToestandOnderdeel] = []
 
@@ -205,19 +207,17 @@ class RakBaseModel(BaseModel):
 
     @property
     def gebreken(self) -> list[Gebrek]:
-        """Return extracted defects from this model's source descriptions.
+        """Return the underlying defects assigned to this structural element.
 
         Raises
         ------
         ValueError
             If any source description has not been classified yet.
         """
-        gebreken: list[Gebrek] = []
         for omschrijving in self.gebreksomschrijvingen:
             if omschrijving.extracted_gebreken is None:
                 raise ValueError(f"Gebrekomschrijving {omschrijving.codering!r} has not been classified yet.")
-            gebreken.extend(omschrijving.extracted_gebreken)
-        return gebreken
+        return [gekoppeld.gebrek for gekoppeld in self.gekoppelde_gebreken]
 
     def _walk_hierarchy(self) -> Iterator[RakBaseModel]:
         """Yield each reachable hierarchy node once, in depth-first order."""
@@ -236,6 +236,25 @@ class RakBaseModel(BaseModel):
         for node in self._walk_hierarchy():
             for omschrijving in node.gebreksomschrijvingen:
                 omschrijving.extracted_gebreken = None
+            for gekoppeld in node.gekoppelde_gebreken:
+                gekoppeld.omschrijving.extracted_gebreken = None
+            node.gekoppelde_gebreken.clear()
+
+    @property
+    def alle_gekoppelde_gebreken(self) -> list[tuple[str, GekoppeldGebrek]]:
+        """Return assigned defects with their structural paths.
+
+        Returns
+        -------
+        list[tuple[str, GekoppeldGebrek]]
+            Paths and linked defects throughout this hierarchy.
+        """
+        result = [(self.identifier, gekoppeld) for gekoppeld in self.gekoppelde_gebreken]
+        for child in self.children:
+            result.extend(
+                (f"{self.identifier}/{path}", gekoppeld) for path, gekoppeld in child.alle_gekoppelde_gebreken
+            )
+        return result
 
     def _get_all_with_path(self, obj_type: Type[T], prefix: str = "") -> list[tuple[str, T]]:
         """Helper method to recursively collect gebreken with their identifier paths.
