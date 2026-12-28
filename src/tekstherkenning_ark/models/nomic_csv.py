@@ -52,4 +52,4 @@ def read_nomic_csv(
         raise FileNotFoundError(f"Required Nomic CSV file not found: {csv_path}")
 
     logger.info(f"Reading {csv_path}")
-    return pd.read_csv(csv_path, keep_default_na=False, dtype=dtype)
+    return pd.read_csv(csv_path, sep=None, engine="python", keep_default_na=False, dtype=dtype)

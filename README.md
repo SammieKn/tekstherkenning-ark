@@ -83,8 +83,8 @@ are needed. The legacy `create_tables()` helper now applies Alembic migrations t
 ### Van Nomic CSV's naar Excel
 Om nomic CSV's om te zetten naar een excel met gestructuureerde tabellen en geclassificeerde constructieomschrijvingen en gebreken, draaie het `nomic_csv_to_excel` script:
 
-1. Zet je Nomic csvs in de map `data/nomic/csv`, met de rakcode als mapnaam voor de specifieke rakken (e.g. `data/nomic/csv/AMS0601`)
-2. Draai `uv run scripts/nomic_csv_to_excel.py --rakcode AMS0601` of voor alle rakken in de csv map `uv run scripts/nomic_csv_to_excel.py --all`. Hiervoor moet je `.env` goed zijn ingesteld.
+1. Zet je Nomic csvs in de map `data/nomic/csv`, met de rakcode als mapnaam voor de specifieke rakken (e.g. `data/nomic/csv/AMS0601`). Je kunt ook direct de uitvoermap van `Nomic.from_parsed_pdf` doorgeven met `--csv-dir`.
+2. Draai `uv run python scripts/nomic_csv_to_excel.py --rak-code AMS0601`, voor alle rakken in de csv map `uv run python scripts/nomic_csv_to_excel.py --all`, of voor een Nomic-run `uv run python scripts/nomic_csv_to_excel.py --csv-dir <nomic.output_folder>`. Hiervoor moet je `.env` goed zijn ingesteld.
 3. Dit levert één excel per rak op in `data/nomic/processed`
 4. Om alle losse Excel bestanden samen te voegen tot één bestand, draai `uv run scripts/aggregate_processed_excels.py`. Dit plaatst een geaggregeerd excel bestand `alle_rakken.xlsx` in de `processed` map.
 
@@ -117,7 +117,9 @@ bijbehorende onderdelen, zonder een LLM aan te roepen. De bronrijen staan in
 Een Excel-export van een onbewerkt ingelezen rak bevat daarom nog geen geclassificeerde gebreken.
 
 Het bestaande script `uv run python scripts\nomic_csv_to_excel.py --csv-dir <map>`
-verrijkt de omschrijvingen en classificeert de gebreken met de bestaande LLM-workflow.
+verrijkt de omschrijvingen en classificeert de gebreken met de bestaande LLM-workflow. De uitvoermap
+van `Nomic.from_parsed_pdf` kan direct als `<map>` worden gebruikt; de CSV's worden opgeslagen met
+lowercase tabelnamen en de Excel-uitvoer gaat standaard naar `data\nomic\processed`.
 Als er al gebreken aanwezig zijn, moet je eerst `rak.clear_classified_gebreken()`
 aanroepen. Dit verwijdert de gebreken in de hele hiërarchie, maar bewaart de bronrijen.
 

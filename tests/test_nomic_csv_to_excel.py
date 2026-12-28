@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from unittest.mock import Mock
@@ -7,6 +8,7 @@ from unittest.mock import Mock
 import pandas as pd
 import pytest
 
+from scripts.aggregate_processed_excels import aggregate_processed_excels
 from scripts.nomic_csv_to_excel import (
     _get_all_rak_csv_dirs,
     _resolve_paths,
@@ -14,11 +16,13 @@ from scripts.nomic_csv_to_excel import (
     main,
     process_rak,
 )
+from tekstherkenning_ark.cli import process_nomic_directory
 from tekstherkenning_ark.enums import AansluitingStatus, MateriaalBovenbouw, NietBeschikbaar
 from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import Gebrek, OnbekendGebrek, Scheur, ScheurHout, VloerBeschadigd
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
+from tekstherkenning_ark.models.nomic import _unique_csv_name
 from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.paal import Paal
@@ -44,6 +48,68 @@ def test_resolve_paths_keeps_explicit_directories(tmp_path: Path) -> None:
     output_dir = tmp_path / "excel"
 
     assert _resolve_paths(None, csv_dir, output_dir) == (csv_dir, output_dir)
+
+
+def test_resolve_paths_defaults_csv_directory_output_to_processed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Place explicit CSV-directory exports where the aggregation workflow reads them."""
+    nomic_dir = tmp_path / "nomic"
+    csv_dir = tmp_path / "nomic_run"
+    monkeypatch.setattr("scripts.nomic_csv_to_excel.constants.NOMIC_DIR", nomic_dir)
+
+    assert _resolve_paths(None, csv_dir, None) == (csv_dir, nomic_dir / "processed")
+
+
+def _write_nomic_workflow_csvs(csv_dir: Path) -> None:
+    """Write minimal semicolon-delimited workflow tables with mixed-case artifact names."""
+    csv_dir.mkdir(parents=True)
+    exports = {
+        "Rakken": "raknaam;totale_lengte_m;opmerkingen\nTESTRak;12.5;Raknotitie\n",
+        "Constructieomschrijvingen": "rakdeel_id;omschrijving\nConstructie A;Betonnen constructie.\n",
+        "Palen": (
+            "rakdeel_id;paal_nummer;diameter_haaks;diameter_parallel;diameter_gemiddeld;hoh_afstand_cm;"
+            "hoh_paalnummer;schoor_graden;schoor_richting;afstand_frontwand_cm;is_scheefstand;is_paalbreuk;"
+            "is_aantasting;aansluiting_status;positionering_aansluiting_cm;opmerkingen\n"
+        ),
+        "Kespen": (
+            "rakdeel_id;kesp_nummer;hoogte_cm;breedte_cm;hoek_tov_lengte_as_graden;"
+            "lengte_uitstekend_deel_cm;mate_inknijping_cm;indrukking_paal_in_kesp;"
+            "is_opsluitklos_aanwezig;is_opsluitklos_aangetast;is_vervormd;is_aangetast;opmerkingen\n"
+        ),
+        "Gebrekomschrijvingen": "rakdeel_id;model_pad;codering;omschrijving;figuurnummer\n",
+        "Toestandsbepalingen": "rakdeel_id;onderdeel;aangetast\n",
+    }
+    used_names: set[str] = set()
+    for artifact_name, contents in exports.items():
+        (csv_dir / _unique_csv_name(artifact_name, used_names)).write_text(contents, encoding="utf-8")
+
+
+def test_nomic_workflow_csvs_run_through_excel_json_and_aggregate_scripts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Consume Nomic-style CSV artifacts with both import scripts and aggregate the workbook."""
+    nomic_dir = tmp_path / "nomic"
+    csv_dir = nomic_dir / "260101-1200-WF1-TESTRak"
+    processed_dir = nomic_dir / "processed"
+    _write_nomic_workflow_csvs(csv_dir)
+    monkeypatch.setattr("scripts.nomic_csv_to_excel.constants.NOMIC_DIR", nomic_dir)
+    monkeypatch.setattr("scripts.nomic_csv_to_excel.process_rak", lambda _rak: None)
+    monkeypatch.setattr(Rak, "extract_rakdelen_info", lambda _self: None)
+    monkeypatch.setattr(Rak, "classify_gebreken", lambda _self: None)
+    monkeypatch.setattr(sys, "argv", ["nomic_csv_to_excel.py", "--csv-dir", str(csv_dir)])
+
+    main()
+
+    excel_path = processed_dir / "TESTRak.xlsx"
+    assert excel_path.is_file()
+    aggregate_path = aggregate_processed_excels(processed_dir)
+    assert aggregate_path.is_file()
+
+    json_path = process_nomic_directory(csv_dir, tmp_path / "json")
+    assert json_path.is_file()
+    assert json.loads(json_path.read_text(encoding="utf-8"))["raknaam"] == "TESTRak"
 
 
 def test_get_all_rak_csv_dirs_filters_by_name_and_sorts(tmp_path: Path) -> None:
