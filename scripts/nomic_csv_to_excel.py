@@ -139,7 +139,7 @@ def _resolve_paths(rak_code: str | None, csv_dir: Path | None, output_dir: Path 
         )
     if csv_dir is None:
         raise ValueError("Provide either a rak code or a CSV directory.")
-    return csv_dir, output_dir
+    return csv_dir, output_dir if output_dir is not None else constants.NOMIC_DIR / "processed"
 
 
 def _get_all_rak_csv_dirs(csv_root: Path) -> list[Path]:
@@ -283,7 +283,7 @@ def main() -> None:
         "--output-dir",
         type=Path,
         default=None,
-        help="Uitvoermap voor Excel (standaard met --rak-code: data/nomic/processed).",
+        help="Uitvoermap voor Excel (standaard: data/nomic/processed).",
     )
     args = parser.parse_args()
 

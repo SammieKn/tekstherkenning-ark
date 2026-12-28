@@ -674,8 +674,11 @@ def _create_output_folder(output_dir: Path, started_at: datetime, filename: str)
 
 
 def _unique_csv_name(artifact_name: str, used_names: set[str]) -> str:
-    """Return a unique CSV filename based on the artifact name."""
+    """Return a unique, lowercase CSV filename based on the artifact name."""
     base = _sanitize_name(artifact_name)
+    if base.casefold().endswith(".csv"):
+        base = base[:-4]
+    base = base.casefold()
     name = f"{base}.csv"
     index = 2
     while name.lower() in used_names:

@@ -31,12 +31,23 @@ print(nomic.csv_paths, nomic.total_cost_usd, nomic.platform_link)
 - Een run duurt meestal enkele minuten; de standaard-timeout is 30 minuten (`timeout_s`).
 - Op Windows gebruikt de standaardclient de vertrouwde systeemcertificaten voor TLS-verificatie.
 - `Nomic.from_pdf` en `Nomic.from_rak_id` zijn placeholders en nog niet geïmplementeerd.
+- Gebruik `nomic.output_folder` als invoermap voor de Nomic CSV-verwerkers. Deze scripts verwachten de
+  tabelnamen en kolommen uit het WF1-field-dictionary; de CSV-import ondersteunt zowel komma- als
+  puntkomma-scheiding.
+
+```powershell
+uv run python scripts\nomic_csv_to_excel.py --csv-dir <nomic.output_folder>
+uv run tekstherkenning-ark --input <nomic.output_folder> --output data\json_exports
+```
+
+De Excel-export wordt standaard opgeslagen in `data/nomic/processed`, zodat deze daarna door
+`scripts\aggregate_processed_excels.py` kan worden samengevoegd.
 
 ## Output
 
 Per run wordt een map aangemaakt: `data/nomic/{YYMMDD-HHMM}-WF1-{bestandsnaam[:20]}/` met:
 
-- één CSV per tabel-artifact, vernoemd naar de artifactnaam;
+- één lowercase CSV per tabel-artifact, vernoemd naar de artifactnaam;
 - `metadata.json` met o.a. gebruikt model, kosten en tokens per model, het gesprek (prompt en antwoord),
   workflowversie en -instructies (alleen met bewerkrechten op de workflow), tijden en een link naar de run.
 

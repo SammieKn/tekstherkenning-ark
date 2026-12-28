@@ -132,7 +132,7 @@ def test_successful_run_saves_csv_and_metadata_in_expected_folder(tmp_path):
 
     assert nomic.output_folder.parent == tmp_path
     assert nomic.output_folder.name.endswith("-WF1-HEG0801_Houtmonstern")
-    assert [path.name for path in nomic.csv_paths] == ["Palen.csv"]
+    assert [path.name for path in nomic.csv_paths] == ["palen.csv"]
     assert nomic.csv_paths[0].read_bytes() == b"paal_nummer;diameter\nP1;250\n"
     metadata = json.loads((nomic.output_folder / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["agent_id"] == "agent-1"
