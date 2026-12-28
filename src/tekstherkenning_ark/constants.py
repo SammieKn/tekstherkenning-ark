@@ -8,6 +8,7 @@ ROOT_DIR = Path(__file__).parent.parent.parent
 DATA_DIR = ROOT_DIR / "data"
 CACHE_DIR = DATA_DIR / ".cache"
 NOMIC_DIR = DATA_DIR / "nomic"
+DEFAULT_DATABASE_FILE = DATA_DIR / "tekstherkenning_ark.sqlite3"
 RAK_CSV_FNAME = "rakken.csv"
 RAKDEEL_CSV_FNAME = "constructieomschrijvingen.csv"
 PAAL_CSV_FNAME = "palen.csv"

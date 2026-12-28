@@ -38,6 +38,31 @@ AZURE_MODEL_NAME=gpt-6-luna
 AZURE_OPENAI_API_VERSION=2025-04-01-preview
 ```
 
+### Database
+
+The database uses SQLite locally by default. `LOCAL_DB_FILE` selects the SQLite file;
+if omitted, it defaults to `data/tekstherkenning_ark.sqlite3`.
+
+For an external database, set `USE_LOCAL_DB=false` and either provide a SQLAlchemy
+`DATABASE_URL`, or configure PostgreSQL with `DB_SERVER_NAME`, `DB_NAME`, and `DB_USER`.
+When using the PostgreSQL settings, `DB_PASSWORD` may be left blank to authenticate with
+Azure identity. See `.env.example` for the available settings.
+
+Create missing tables and use the database helpers as follows:
+
+```python
+from tekstherkenning_ark.db import create_tables, read_model, write_model
+from tekstherkenning_ark.db_models import Rak
+
+create_tables()
+rak = Rak(raknaam="R1", totale_lengte_m=12.5)
+saved_rak = write_model(rak)
+loaded_rak = read_model(Rak, saved_rak.id)
+```
+
+`read_model` and `read_models` accept SQLAlchemy loader options when nested relationships
+are needed. `create_tables()` creates missing tables; it does not migrate existing schemas.
+
 ### Van Nomic CSV's naar Excel
 Om nomic CSV's om te zetten naar een excel met gestructuureerde tabellen en geclassificeerde constructieomschrijvingen en gebreken, draaie het `nomic_csv_to_excel` script:
 
