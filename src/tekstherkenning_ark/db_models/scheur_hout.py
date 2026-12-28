@@ -25,4 +25,4 @@ class ScheurHout(Scheur):
         nullable=False,
     )
 
-    __mapper_args__ = {"polymorphic_identity": "scheur_hout"}
+    __mapper_args__ = {"polymorphic_identity": "ScheurHout"}

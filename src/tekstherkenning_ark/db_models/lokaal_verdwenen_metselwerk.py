@@ -4,11 +4,11 @@ from sqlalchemy import ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tekstherkenning_ark.db_models.base import JSONValue
-from tekstherkenning_ark.db_models.gebrek import Gebrek
+from tekstherkenning_ark.db_models.gebrek import Gebrek, GebrekMetObjectIDs
 from tekstherkenning_ark.enums import NietBeschikbaar
 
 
-class LokaalVerdwenenMetselwerk(Gebrek):
+class LokaalVerdwenenMetselwerk(GebrekMetObjectIDs, Gebrek):
     """Database model for locally missing masonry."""
 
     __tablename__ = "lokaal_verdwenen_metselwerk"
@@ -35,4 +35,4 @@ class LokaalVerdwenenMetselwerk(Gebrek):
         nullable=False,
     )
 
-    __mapper_args__ = {"polymorphic_identity": "lokaal_verdwenen_metselwerk"}
+    __mapper_args__ = {"polymorphic_identity": "LokaalVerdwenenMetselwerk"}

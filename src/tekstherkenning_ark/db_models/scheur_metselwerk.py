@@ -35,4 +35,4 @@ class ScheurMetselwerk(Scheur):
         nullable=False,
     )
 
-    __mapper_args__ = {"polymorphic_identity": "scheur_metselwerk"}
+    __mapper_args__ = {"polymorphic_identity": "ScheurMetselwerk"}

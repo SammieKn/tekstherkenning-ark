@@ -4,11 +4,11 @@ from sqlalchemy import ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tekstherkenning_ark.db_models.base import JSONValue
-from tekstherkenning_ark.db_models.gebrek import Gebrek
+from tekstherkenning_ark.db_models.gebrek import Gebrek, GebrekMetObjectIDs
 from tekstherkenning_ark.enums import NietBeschikbaar
 
 
-class Scheur(Gebrek):
+class Scheur(GebrekMetObjectIDs, Gebrek):
     """Database model for a crack defect."""
 
     __tablename__ = "scheuren"
@@ -30,4 +30,4 @@ class Scheur(Gebrek):
         nullable=False,
     )
 
-    __mapper_args__ = {"polymorphic_identity": "scheur"}
+    __mapper_args__ = {"polymorphic_identity": "Scheur"}

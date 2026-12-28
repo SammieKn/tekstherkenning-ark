@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Float, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from tekstherkenning_ark.db_models.base import JSONValue
+from tekstherkenning_ark.db_models.base import JSONValue, PydanticJSONValue
 from tekstherkenning_ark.db_models.rak_base_model import RakBaseModel
 from tekstherkenning_ark.enums import NietBeschikbaar
+from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 
 if TYPE_CHECKING:
     from tekstherkenning_ark.db_models.bovenbouw import Bovenbouw
@@ -27,6 +28,7 @@ class Rakdeel(RakBaseModel):
     omschrijving: Mapped[str] = mapped_column(String, default="", nullable=False)
     lengte_m_omschrijving: Mapped[float | NietBeschikbaar | None] = mapped_column(JSONValue(), nullable=True)
     bouwjaar: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    extracted_info: Mapped[RakdeelInfo | None] = mapped_column(PydanticJSONValue(RakdeelInfo), nullable=True)
 
     rak: Mapped[Rak] = relationship("Rak", back_populates="rakdelen", foreign_keys=[rak_id])
     bovenbouw: Mapped[Bovenbouw] = relationship(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -21,6 +21,7 @@ class ToestandOnderdeel(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     constructie_onderdeel: Mapped[str] = mapped_column(String, nullable=False)
     aangetast: Mapped[bool | NietBeschikbaar | None] = mapped_column(JSONValue(), nullable=True)
+    extra_data: Mapped[dict[str, Any]] = mapped_column(JSONValue(), default=dict, nullable=False)
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("rak_base_models.id"), nullable=True)
     aangetast_onverwacht_resultaat_id: Mapped[int | None] = mapped_column(
         ForeignKey("onverwachte_resultaten.id"),

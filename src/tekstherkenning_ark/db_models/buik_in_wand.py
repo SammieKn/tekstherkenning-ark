@@ -4,11 +4,11 @@ from sqlalchemy import ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tekstherkenning_ark.db_models.base import JSONValue
-from tekstherkenning_ark.db_models.gebrek import Gebrek
+from tekstherkenning_ark.db_models.gebrek import Gebrek, GebrekMetObjectIDs
 from tekstherkenning_ark.enums import NietBeschikbaar
 
 
-class BuikInWand(Gebrek):
+class BuikInWand(GebrekMetObjectIDs, Gebrek):
     """Database model for a bulge in a wall defect."""
 
     __tablename__ = "buiken_in_wand"
@@ -35,4 +35,4 @@ class BuikInWand(Gebrek):
         nullable=False,
     )
 
-    __mapper_args__ = {"polymorphic_identity": "buik_in_wand"}
+    __mapper_args__ = {"polymorphic_identity": "BuikInWand"}

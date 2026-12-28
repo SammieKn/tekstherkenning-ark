@@ -1,33 +1,51 @@
 from __future__ import annotations
 
-from sqlalchemy import ForeignKey, String, Text
+from typing import TYPE_CHECKING
+
+from sqlalchemy import ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from tekstherkenning_ark.db_models.base import Base, JSONValue
-from tekstherkenning_ark.db_models.rak_base_model import RakBaseModel
 from tekstherkenning_ark.enums import NietBeschikbaar
+
+if TYPE_CHECKING:
+    from tekstherkenning_ark.db_models.gebrek_omschrijving import GebrekOmschrijving
+
+
+class GebrekMetObjectIDs:
+    """Columns shared by defect types that reference a start and end object."""
+
+    start_object_id: Mapped[str | NietBeschikbaar] = mapped_column(
+        JSONValue(),
+        default=NietBeschikbaar.LEEG,
+        nullable=False,
+    )
+    eind_object_id: Mapped[str | NietBeschikbaar] = mapped_column(
+        JSONValue(),
+        default=NietBeschikbaar.LEEG,
+        nullable=False,
+    )
 
 
 class Gebrek(Base):
-    """Base database model for defects and their shared attributes."""
+    """Base database model for classified defects."""
 
     __tablename__ = "gebreken"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    gebrek_type: Mapped[str] = mapped_column(String(80), nullable=False)
-    codering: Mapped[str] = mapped_column(String, nullable=False)
-    omschrijving: Mapped[str] = mapped_column(Text, nullable=False)
-    figuurnummer: Mapped[str | NietBeschikbaar] = mapped_column(JSONValue(), nullable=False)
-    extra_data: Mapped[dict[str, object]] = mapped_column(JSONValue(), default=dict, nullable=False)
-    owner_id: Mapped[int | None] = mapped_column(ForeignKey("rak_base_models.id"), nullable=True)
+    kind: Mapped[str] = mapped_column(String(80), nullable=False)
+    omschrijving_id: Mapped[int] = mapped_column(
+        ForeignKey("gebrek_omschrijvingen.id"),
+        nullable=False,
+    )
 
-    owner: Mapped[RakBaseModel | None] = relationship(
-        "RakBaseModel",
-        back_populates="gebreken",
-        foreign_keys=[owner_id],
+    omschrijving: Mapped[GebrekOmschrijving] = relationship(
+        "GebrekOmschrijving",
+        back_populates="_extracted_gebreken",
+        foreign_keys=[omschrijving_id],
     )
 
     __mapper_args__ = {
-        "polymorphic_on": gebrek_type,
-        "polymorphic_identity": "gebrek",
+        "polymorphic_on": kind,
+        "polymorphic_identity": "Gebrek",
     }

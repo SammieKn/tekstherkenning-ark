@@ -14,4 +14,4 @@ class OnderloopsheidschermBeschadigd(Gebrek):
     id: Mapped[int] = mapped_column(ForeignKey("gebreken.id"), primary_key=True)
     is_beschadigd: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
-    __mapper_args__ = {"polymorphic_identity": "onderloopsheidscherm_beschadigd"}
+    __mapper_args__ = {"polymorphic_identity": "OnderloopsheidschermBeschadigd"}
