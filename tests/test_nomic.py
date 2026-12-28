@@ -153,8 +153,18 @@ def test_metadata_includes_model_costs_prompt_and_workflow_definition(tmp_path):
     assert nomic.prompt == "Process the report"
     assert nomic.workflow_version == 3
     assert nomic.workflow_inputs == {"rapport": "file-1"}
+    search = next(r for r in requests if r.url.path == "/api/v0/files/search")
+    assert dict(search.url.params) == {"query": FILENAME, "limit": "50"}
+    assert search.headers["authorization"] == "Bearer npk_test"
     launch = next(r for r in requests if r.method == "POST")
     assert json.loads(launch.content)["workflowInputs"] == {"rapport": "file-1"}
+
+
+def test_nomic_config_exposes_api_properties():
+    config = nomic_module._NomicConfig.from_environment()
+
+    assert config.base_url == f"{ENDPOINT}/api/v0"
+    assert config.headers == {"Authorization": "Bearer npk_test", "Accept": "application/json"}
 
 
 def test_signed_url_is_downloaded_without_api_key(tmp_path):

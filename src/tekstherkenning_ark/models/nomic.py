@@ -32,6 +32,15 @@ logger = get_logger(__name__)
 TERMINAL_STATUSES = {"finished", "failed", "stopped"}
 WF1_LABEL = "WF1"
 MAX_RATE_LIMIT_ATTEMPTS = 5
+RATE_LIMIT_RETRY_DELAY_SECONDS = 5.0
+FILE_SEARCH_PAGE_SIZE = 50
+WORKFLOW_SEARCH_PAGE_SIZE = 100
+AGENT_POLL_INITIAL_INTERVAL_SECONDS = 2.0
+AGENT_POLL_JITTER_MAX_SECONDS = 1.0
+AGENT_POLL_MAX_INTERVAL_SECONDS = 30.0
+HTTP_REQUEST_TIMEOUT_SECONDS = 60.0
+DEFAULT_WORKFLOW_TIMEOUT_SECONDS = 1800
+OUTPUT_FILENAME_STEM_MAX_LENGTH = 20
 _ENDPOINT_PATTERN = re.compile(r"^https://[A-Za-z0-9.-]+\.nomic\.ai$")
 _INVALID_PATH_CHARACTERS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
@@ -67,6 +76,16 @@ class _NomicConfig:
     api_key: str
     project_id: str
     extract_workflow_id: str
+
+    @property
+    def base_url(self) -> str:
+        """Return the Nomic API base URL."""
+        return f"{self.endpoint}/api/v0"
+
+    @property
+    def headers(self) -> dict[str, str]:
+        """Return the headers used for authenticated API requests."""
+        return {"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"}
 
     @classmethod
     def from_environment(cls) -> _NomicConfig:
@@ -105,6 +124,7 @@ async def _wait(seconds: float) -> None:
     await asyncio.sleep(seconds)
 
 
+@dataclass(frozen=True)
 class _NomicClient:
     """Async wrapper around the Nomic Platform API (``/api/v0``).
 
@@ -117,18 +137,39 @@ class _NomicClient:
         do not receive an Authorization header.
     """
 
-    def __init__(self, config: _NomicConfig, http_client: httpx.AsyncClient) -> None:
-        self._base_url = f"{config.endpoint}/api/v0"
-        self._headers = {"Authorization": f"Bearer {config.api_key}", "Accept": "application/json"}
-        self._http = http_client
+    config: _NomicConfig
+    http_client: httpx.AsyncClient
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    @property
+    def base_url(self) -> str:
+        """Return the configured Nomic API base URL."""
+        return self.config.base_url
+
+    @property
+    def headers(self) -> dict[str, str]:
+        """Return the configured headers for authenticated API requests."""
+        return self.config.headers
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Send an API request, handling rate limits and API errors."""
-        url = f"{self._base_url}{path}"
+        url = f"{self.base_url}{path}"
         for attempt in range(1, MAX_RATE_LIMIT_ATTEMPTS + 1):
-            response = await self._http.request(method, url, headers=self._headers, **kwargs)
+            response = await self.http_client.request(
+                method,
+                url,
+                headers=self.headers,
+                params=params,
+                json=json,
+            )
             if response.status_code == 429 and attempt < MAX_RATE_LIMIT_ATTEMPTS:
-                delay = float(response.headers.get("Retry-After", "5"))
+                delay = float(response.headers.get("Retry-After", str(RATE_LIMIT_RETRY_DELAY_SECONDS)))
                 logger.warning(f"Nomic rate limit reached for {method} {path}; retrying in {delay} s")
                 await _wait(delay)
                 continue
@@ -171,7 +212,7 @@ class _NomicClient:
         exact_matches: list[dict[str, Any]] = []
         cursor: str | None = None
         while True:
-            params: dict[str, Any] = {"query": filename, "limit": 50}
+            params: dict[str, Any] = {"query": filename, "limit": FILE_SEARCH_PAGE_SIZE}
             if cursor:
                 params["cursor"] = cursor
             response = await self._request("GET", "/files/search", params=params)
@@ -191,7 +232,7 @@ class _NomicClient:
         """Get the workflow name and input slots from the project's workflows."""
         cursor: str | None = None
         while True:
-            params: dict[str, Any] = {"projectId": project_id, "limit": 100}
+            params: dict[str, Any] = {"projectId": project_id, "limit": WORKFLOW_SEARCH_PAGE_SIZE}
             if cursor:
                 params["cursor"] = cursor
             response = await self._request("GET", "/workflows", params=params)
@@ -247,7 +288,7 @@ class _NomicClient:
             If the agent does not finish within ``timeout_s``.
         """
         deadline = time.monotonic() + timeout_s
-        interval = 2.0
+        interval = AGENT_POLL_INITIAL_INTERVAL_SECONDS
         while True:
             agent = await self.get_agent(agent_id)
             if agent.get("status") in TERMINAL_STATUSES:
@@ -255,8 +296,8 @@ class _NomicClient:
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Nomic agent '{agent_id}' did not finish within {timeout_s} s")
             logger.debug(f"Nomic agent {agent_id} has status '{agent.get('status')}'")
-            await _wait(interval + random.uniform(0, 1))
-            interval = min(interval * 2, 30.0)
+            await _wait(interval + random.uniform(0, AGENT_POLL_JITTER_MAX_SECONDS))
+            interval = min(interval * 2, AGENT_POLL_MAX_INTERVAL_SECONDS)
 
     async def get_conversation(self, agent_id: str) -> list[dict[str, Any]]:
         """Get the agent's user, assistant and error messages."""
@@ -273,7 +314,7 @@ class _NomicClient:
         response = await self._request(
             "GET", f"/agents/{agent_id}/artifacts/{artifact_id}/exports", params={"format": "csv"}
         )
-        download = await self._http.get(response["data"]["url"], follow_redirects=True)
+        download = await self.http_client.get(response["data"]["url"], follow_redirects=True)
         download.raise_for_status()
         return download.content
 
@@ -450,7 +491,7 @@ class Nomic(BaseModel):
         cls,
         filename: str,
         *,
-        timeout_s: float = 1800,
+        timeout_s: float = DEFAULT_WORKFLOW_TIMEOUT_SECONDS,
         output_dir: Path | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> Nomic:
@@ -461,7 +502,7 @@ class Nomic(BaseModel):
         filename : str
             Exact report filename in Nomic, including its extension.
         timeout_s : float, optional
-            Maximum workflow waiting time in seconds, default 1800.
+            Maximum workflow waiting time in seconds, default 30 minutes.
         output_dir : Path | None, optional
             Base output directory, default ``constants.NOMIC_DIR``.
         client : httpx.AsyncClient | None, optional
@@ -481,7 +522,7 @@ class Nomic(BaseModel):
         owns_client = client is None
         if client is None:
             verify = ssl.create_default_context() if sys.platform == "win32" else True
-            http_client = httpx.AsyncClient(timeout=60.0, verify=verify)
+            http_client = httpx.AsyncClient(timeout=HTTP_REQUEST_TIMEOUT_SECONDS, verify=verify)
         else:
             http_client = client
         try:
@@ -619,7 +660,10 @@ def _sanitize_name(name: str) -> str:
 
 def _create_output_folder(output_dir: Path, started_at: datetime, filename: str) -> Path:
     """Create a timestamped WF1 output folder, adding a suffix if it already exists."""
-    base_name = f"{started_at:%y%m%d-%H%M}-{WF1_LABEL}-{_sanitize_name(Path(filename).stem[:20])}"
+    base_name = (
+        f"{started_at:%y%m%d-%H%M}-{WF1_LABEL}-"
+        f"{_sanitize_name(Path(filename).stem[:OUTPUT_FILENAME_STEM_MAX_LENGTH])}"
+    )
     output_folder = output_dir / base_name
     index = 2
     while output_folder.exists():
