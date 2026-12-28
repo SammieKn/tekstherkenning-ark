@@ -1,18 +1,89 @@
 from __future__ import annotations
-from pydantic import BaseModel, model_validator
+
+from pathlib import Path
+
+import pandas as pd
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from tekstherkenning_ark import constants, utils
-from tekstherkenning_ark.document.structured_table import StructuredTable
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.logger import get_logger
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat
 
 logger = get_logger(__name__)
 
 
 class ToestandOnderdeel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     constructie_onderdeel: str
     aangetast: bool | NietBeschikbaar | OnverwachtResultaat
+
+    @classmethod
+    def from_nomic_df(cls, frame: pd.DataFrame) -> dict[str, list[ToestandOnderdeel]]:
+        """Create condition records grouped by rakdeel ID.
+
+        Parameters
+        ----------
+        frame : pandas.DataFrame
+            Rows from ``toestandsbepalingen.csv``.
+
+        Returns
+        -------
+        dict[str, list[ToestandOnderdeel]]
+            Condition records keyed by rakdeel ID.
+        """
+        columns = ("rakdeel_id", "onderdeel", "aangetast")
+        missing_columns = set(columns) - set(frame.columns)
+        if missing_columns:
+            raise ValueError(
+                f"toestandsbepalingen.csv is missing required columns: {', '.join(sorted(missing_columns))}"
+            )
+
+        grouped: dict[str, list[ToestandOnderdeel]] = {}
+        for row in frame.to_dict(orient="records"):
+            aangetast = row["aangetast"]
+            if isinstance(aangetast, str):
+                normalized = aangetast.strip().lower()
+                if normalized in {"true", "ja", "yes", "1"}:
+                    aangetast = True
+                elif normalized in {"false", "nee", "no", "0"}:
+                    aangetast = False
+                elif not normalized:
+                    aangetast = NietBeschikbaar.LEEG
+                else:
+                    aangetast = utils.parse_ja_nee(aangetast)
+            elif pd.isna(aangetast):
+                aangetast = NietBeschikbaar.LEEG
+            elif isinstance(aangetast, (int, float)):
+                aangetast = bool(aangetast)
+            onderdeel = "" if pd.isna(row["onderdeel"]) else str(row["onderdeel"]).strip()
+            toestand = cls(
+                constructie_onderdeel=onderdeel,
+                aangetast=aangetast,
+                **{key: value for key, value in row.items() if key not in cls.model_fields},
+            )
+            rakdeel_id = "" if pd.isna(row["rakdeel_id"]) else str(row["rakdeel_id"]).strip()
+            grouped.setdefault(rakdeel_id, []).append(toestand)
+        return grouped
+
+    @classmethod
+    def from_nomic_csv(cls, csv_dir: Path) -> dict[str, list[ToestandOnderdeel]]:
+        """Load condition records from the Nomic CSV directory.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing the Nomic CSV files.
+
+        Returns
+        -------
+        dict[str, list[ToestandOnderdeel]]
+            Condition records grouped by rakdeel ID.
+        """
+        csv_path = csv_dir / constants.TOESTAND_ONDERDEEL_CSV_FNAME
+        return cls.from_nomic_df(read_nomic_csv(csv_path))
 
     @model_validator(mode="after")
     def validate_single_classification(self) -> ToestandOnderdeel:
@@ -34,57 +105,6 @@ class ToestandOnderdeel(BaseModel):
             )
 
         return self
-
-    @classmethod
-    def from_toestandbepaling_table(cls, structured_table: StructuredTable | None) -> list[ToestandOnderdeel]:
-        """Parse toestandsbepaling table from structured table.
-
-        Parameters
-        ----------
-        structured_table : StructuredTable | None
-            Structured table containing toestandsbepaling data.
-
-        Returns
-        -------
-        list[ToestandOnderdeel]
-            List of ToestandOnderdeel instances representing the condition status of construction components.
-        """
-
-        if structured_table is None:
-            logger.warning("Geen toestandsbepaling tabel gevonden")
-            return []
-
-        # Get columns
-        constructieonderdeel_col = structured_table.get_column(header_in="Constructieonderdeel")
-        aangetast_col = structured_table.get_column(header_in="Aangetast")
-
-        if constructieonderdeel_col is None or aangetast_col is None:
-            logger.error("Could not find required columns in toestandsbepaling table")
-            return []
-
-        toestandsbepaling_list: list[ToestandOnderdeel] = []
-
-        num_rows = len(constructieonderdeel_col.values)
-
-        for row_idx in range(num_rows):
-            constructieonderdeel = utils.clean_string(constructieonderdeel_col.values[row_idx])
-            aangetast = utils.clean_string(aangetast_col.values[row_idx])
-
-            if constructieonderdeel:  # Skip empty rows
-                aangetast_clean = utils.parse_ja_nee(aangetast)
-
-                if isinstance(aangetast_clean, (bool, NietBeschikbaar, OnverwachtResultaat)):
-                    toestand_onderdeel = cls(
-                        constructie_onderdeel=constructieonderdeel,
-                        aangetast=aangetast_clean,
-                    )
-                    toestandsbepaling_list.append(toestand_onderdeel)
-                else:
-                    logger.warning(
-                        f"Onverwacht resultaat '{aangetast_clean}' voor '{constructieonderdeel}', wordt overgeslagen."
-                    )
-
-        return toestandsbepaling_list
 
     def is_vloer(self) -> bool:
         """Check if this ToestandOnderdeel is classified as a 'vloer' based on its constructie_onderdeel."""

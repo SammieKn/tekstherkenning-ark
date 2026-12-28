@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 from pydantic import computed_field
+from typing_extensions import TYPE_CHECKING
 
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.models.gebrek import Gebrek
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 
-from typing_extensions import TYPE_CHECKING
-
 if TYPE_CHECKING:
-    from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
+    from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 
 
 class Onderloopsheidscherm(RakBaseModel):
@@ -40,11 +39,11 @@ class Onderloopsheidscherm(RakBaseModel):
         return "onderloopsheidscherm"
 
     @classmethod
-    def from_rakdeel_omschrijving(cls, omschrijving: RakdeelOmschrijving) -> Onderloopsheidscherm | None:
-        """Genereer een Onderloopsheidscherm model vanuit een RakdeelOmschrijving model.
+    def from_rakdeel_omschrijving(cls, omschrijving: RakdeelInfo) -> Onderloopsheidscherm | None:
+        """Genereer een Onderloopsheidscherm model vanuit een RakdeelInfo model.
 
         Args:
-            omschrijving (RakdeelOmschrijving): Het RakdeelOmschrijving model.
+            omschrijving (RakdeelInfo): Het RakdeelInfo model.
 
         Returns:
             Onderloopsheidscherm | None: Een leeg Onderloopsheidscherm model, of None als er geen onderloopsheidscherm is.
