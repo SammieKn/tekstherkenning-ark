@@ -23,7 +23,6 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pydantic import BaseModel
 
 from tekstherkenning_ark.constants import DATA_DIR
-from tekstherkenning_ark.document.structured_table import TableType
 from tekstherkenning_ark.enums import (
     AansluitingStatus,
     MateriaalBovenbouw,
@@ -32,6 +31,7 @@ from tekstherkenning_ark.enums import (
     MateriaalVloer,
     NietBeschikbaar,
     SchoorStand,
+    TableType,
 )
 from tekstherkenning_ark.export_utils import (
     BOVENBOUW_TABLE_NAME,

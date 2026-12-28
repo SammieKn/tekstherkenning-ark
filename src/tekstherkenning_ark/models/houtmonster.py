@@ -1,13 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 
-from tekstherkenning_ark import utils
-from tekstherkenning_ark.document.structured_table import StructuredTable
-from tekstherkenning_ark.logger import get_logger
+from tekstherkenning_ark import constants
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
-
-logger = get_logger(__name__)
 
 
 class Houtmonster(RakBaseModel):
@@ -80,97 +79,28 @@ class Houtmonster(RakBaseModel):
             grouped.setdefault(key, []).append(houtmonster)
         return grouped
 
+    @classmethod
+    def from_nomic_csv(cls, csv_dir: Path) -> dict[tuple[str, str], list[Houtmonster]] | None:
+        """Load wood samples when their optional Nomic CSV exists.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing the Nomic CSV files.
+
+        Returns
+        -------
+        dict[tuple[str, str], list[Houtmonster]] | None
+            Wood samples grouped by rakdeel and pile, or ``None`` when the CSV is absent.
+        """
+        csv_path = csv_dir / constants.HOUTMONSTER_CSV_FNAME
+        frame = read_nomic_csv(csv_path, optional=True)
+        return cls.from_nomic_df(frame) if frame is not None else None
+
     @property
     def identifier(self) -> str:
         """Return the codering as unique identifier for this houtmonster."""
         return str(self.codering)
 
-    @classmethod
-    def from_doc_tables(cls, structured_table: StructuredTable | None) -> list[Houtmonster]:
-        """Parse and return a list of Houtmonster objects from a structured table.
-
-        Parameters
-        ----------
-        structured_table : StructuredTable
-            Structured table containing houtmonster data with expected headers.
-
-        Returns
-        -------
-        list[Houtmonster]
-            A list of Houtmonster objects containing information from the table.
-        """
-        if structured_table is None:
-            logger.warning(f"Geen {cls.__name__.lower()} tabel gevonden")
-            return []
-        # Get the codering column to identify valid houtmonster rows
-        codering_col = structured_table.get_column(header_in="Codering", unit_in="[RAKxxxx/Px.y/HM]")
-
-        if not codering_col:
-            logger.error("Could not find codering column in table")
-            return []
-
-        # Parse each row into a Houtmonster object
-        houtmonster_list = []
-        num_rows = len(codering_col.values)
-
-        for row_idx in range(num_rows):
-            codering_val = codering_col.values[row_idx]
-
-            if utils.is_houtmonster_id(codering_val):
-                houtmonster = cls.from_houtmonster_table_row(structured_table, row_idx)
-                houtmonster_list.append(houtmonster)
-
-        return houtmonster_list
-
-    @classmethod
-    def from_houtmonster_table_row(cls, table: StructuredTable, row_idx: int) -> Houtmonster:
-        """Parse and return a Houtmonster object from a single row of the
-        houtmonsteren structured table.
-
-        Parameters
-        ----------
-        table : StructuredTable
-            Structured table containing houtmonster data.
-        row_idx : int
-            Index of the row to parse.
-
-        Returns
-        -------
-        Houtmonster
-            A Houtmonster object containing information from the row.
-        """
-
-        wankant_val = table.get_value(header_in="Wankant aanwezig?", unit_in="[Ja/Nee]", index=row_idx)
-
-        return cls(
-            codering=table.get_value(header_in="Codering", unit_in="[RAKxxxx/Px.y/HM]", index=row_idx),
-            rak_code=table.get_value(header_in="Rakcode", unit_in="[RAKxxxx]", index=row_idx),
-            paal_nummer=table.get_value(header_in="Paalnummer", unit_in="[Px.y]", index=row_idx),
-            houtmonster_code=table.get_value(header_in="Houtmonster", unit_in="[HMxxxxx]", index=row_idx),
-            diameter_paal_ter_hoogte_houtmonster_mm=table.get_value(
-                header_in="Diameter paal", unit_in="[mm]", index=row_idx
-            ),
-            hoogte_onder_nap_cm=table.get_value(header_in="Hoogte t.o.v. NAP", unit_in="[cm]", index=row_idx),
-            hoogte_tov_onderzijde_fundering_cm=table.get_value(
-                header_in="Hoogte t.o.v. kesp/vloer", unit_in="[cm]", index=row_idx
-            ),
-            is_wankant_aanwezig=utils.parse_ja_nee(wankant_val) if wankant_val else None,
-            datum_monstername=table.get_value(header_in="Datum monstername", unit_in="[dd-mm-j\\]", index=row_idx),
-        )
-
     def __hash__(self):
         return hash(self.codering)
-
-
-if __name__ == "__main__":
-
-    from tekstherkenning_ark import constants
-    from tekstherkenning_ark.document.smart_document import SmartDocument
-
-    doc = SmartDocument.from_pdf(constants.TEST_PDF_PATH)
-
-    houtmonsters_tables = doc.get_meettabel_houtmonsters()
-    houtmonsters = Houtmonster.from_doc_tables(houtmonsters_tables)
-
-    for x in houtmonsters:
-        print(x.codering)

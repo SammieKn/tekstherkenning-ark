@@ -3,13 +3,12 @@ from __future__ import annotations
 from functools import cache
 from pathlib import Path
 import re
-from azure.ai.documentintelligence.models import DocumentTable
 from unidecode import unidecode
 
 from tekstherkenning_ark.constants import CACHE_DIR
 from tekstherkenning_ark.enums import NietBeschikbaar
 
-from typing import Callable, TypeVar
+from typing import TypeVar
 
 from tekstherkenning_ark.logger import get_logger
 
@@ -26,31 +25,6 @@ logger = get_logger(__name__)
 T = TypeVar("T")
 
 
-def get_table_content(table: DocumentTable) -> list[list[str]]:
-    """Get a table from the parsed_pdf as a pandas dataframe
-
-    Parameters
-    ----------
-    table : DocumentTable
-        The table to convert
-
-    Returns
-    -------
-    list[list[str]]
-        A list of lists of strings representing the table data
-    """
-
-    # Build table data
-    table_data = [["" for _ in range(table.column_count)] for _ in range(table.row_count)]
-
-    if table.cells:
-        for cell in table.cells:
-            row = cell.row_index
-            col = cell.column_index
-            if row < len(table_data) and col < len(table_data[0]):
-                table_data[row][col] = cell.content if cell.content else ""
-
-    return table_data
 
 
 def parse_ja_nee(value: str) -> bool | NietBeschikbaar | OnverwachtResultaat:
@@ -245,25 +219,8 @@ def is_houtmonster_id(value: str) -> bool:
     return True
 
 
-def remove_titel_rows(
-    table_rows: list[list[str]], titel_keywords: list[str] = ["Titel", "Rapportnummer"]
-) -> list[list[str]]:
-    """Remove rows from a table that contain any of the specified titel keywords."""
-
-    return [
-        row
-        for row in table_rows
-        if not any(keyword.lower() in cell.lower() for cell in row for keyword in titel_keywords)
-    ]
 
 
-def remove_invalid_rows(table_rows: list[list[str]]) -> list[list[str]]:
-    if not table_rows:
-        return table_rows
-
-    max_kolommen = max(len(row) for row in table_rows)
-
-    return [row for row in table_rows if len(row) == max_kolommen]
 
 
 @cache
@@ -285,34 +242,6 @@ def clean_string(value: str) -> str:
     return value
 
 
-def is_table_type_by_id_func(
-    tabel: DocumentTable, id_func: Callable[[str], str | None], threshold: float = 0.5
-) -> bool:
-    """Check of een tabel bij een type hoort op basis van een ID-extractie functie.
-
-    Parameters
-    ----------
-    tabel : DocumentTable
-        De tabel om te controleren.
-    id_func : callable
-        Functie die een string neemt en een ID of None teruggeeft (bijv. get_paal_id).
-    threshold : float
-        Minimale fractie van cellen die moeten matchen.
-
-    Returns
-    -------
-    bool
-        True als de tabel voldoet aan het type.
-    """
-    if not tabel.cells:
-        return False
-
-    first_col_cells = [cell.content for cell in tabel.cells if cell.column_index == 0]
-    if not first_col_cells:
-        return False
-
-    matching_cells = sum(1 for cell in first_col_cells if id_func(cell) is not None)
-    return (matching_cells / len(first_col_cells)) > threshold
 
 
 def dict_items_flat(item_dict: dict[str, list[T]]) -> list[T]:

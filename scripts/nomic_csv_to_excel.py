@@ -10,8 +10,6 @@ Usage
 from __future__ import annotations
 
 import argparse
-import asyncio
-from collections.abc import Iterator
 from pathlib import Path
 
 import pandas as pd
@@ -21,7 +19,6 @@ from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.export_utils import (
     BOORWEERSTANDSMETINGEN_TABLE_NAME,
     BOVENBOUW_TABLE_NAME,
-    GEBREKEN_TABLE_NAME,
     HOUTMONSTER_TABLE_NAME,
     KESPEN_TABLE_NAME,
     NOMIC_DOCUMENT_TABLE_NAME,
@@ -33,35 +30,19 @@ from tekstherkenning_ark.export_utils import (
     RAK_TABLE_NAME,
     RAKDEEL_TABLE_NAME,
     TOESTANDBEPALINGEN_TABLE_NAME,
-    remove_unsafe_values_for_excel,
+    gebrek_rows_from_source,
+    gebreken_dataframes,
+    haal_rakdeel_id_en_model_pad,
+    write_excel_dataframes,
 )
-from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
 from tekstherkenning_ark.logger import get_logger
-from tekstherkenning_ark.models.gebrek import Gebrek
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 from tekstherkenning_ark.models.rakdeel import Rakdeel
+from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 from tekstherkenning_ark.models.vloer import Vloer
 
 logger = get_logger(__name__)
-
-
-def _walk_models(model: RakBaseModel) -> Iterator[RakBaseModel]:
-    """Yield a model and all nested RakBaseModel children.
-
-    Parameters
-    ----------
-    model : RakBaseModel
-        Root model to traverse.
-
-    Yields
-    ------
-    RakBaseModel
-        The root and each nested model.
-    """
-    yield model
-    for child in model.children:
-        yield from _walk_models(child)
 
 
 def _is_empty(value: object) -> bool:
@@ -69,14 +50,14 @@ def _is_empty(value: object) -> bool:
     return value is None or value is NietBeschikbaar.LEEG
 
 
-def _apply_description(rakdeel: Rakdeel, description: RakdeelOmschrijving) -> None:
+def _apply_description(rakdeel: Rakdeel, description: RakdeelInfo) -> None:
     """Fill missing Rakdeel fields from a classified description.
 
     Parameters
     ----------
     rakdeel : Rakdeel
         Rakdeel instance to enrich.
-    description : RakdeelOmschrijving
+    description : RakdeelInfo
         Values extracted from the Rakdeel description.
 
     Notes
@@ -91,7 +72,10 @@ def _apply_description(rakdeel: Rakdeel, description: RakdeelOmschrijving) -> No
 
     if _is_empty(rakdeel.onderbouw.materiaal) and description.materiaal_onderbouw is not NietBeschikbaar.LEEG:
         rakdeel.onderbouw.materiaal = description.materiaal_onderbouw
-    if _is_empty(rakdeel.onderbouw.materiaal_fundering) and description.materiaal_fundering is not NietBeschikbaar.LEEG:
+    if (
+        _is_empty(rakdeel.onderbouw.materiaal_fundering)
+        and description.materiaal_fundering is not NietBeschikbaar.LEEG
+    ):
         rakdeel.onderbouw.materiaal_fundering = description.materiaal_fundering
     if _is_empty(rakdeel.bovenbouw.materiaal) and description.materiaal_bovenbouw is not NietBeschikbaar.LEEG:
         rakdeel.bovenbouw.materiaal = description.materiaal_bovenbouw
@@ -114,51 +98,19 @@ def _apply_description(rakdeel: Rakdeel, description: RakdeelOmschrijving) -> No
             rakdeel.onderbouw.vloer.bovenkant_vloer_cm_tov_nap = vloer_hoogte
 
 
-async def _expand_rakdeel(rakdeel: Rakdeel) -> None:
-    """Classify a Rakdeel description and fill fields not supplied by CSV.
-
-    Parameters
-    ----------
-    rakdeel : Rakdeel
-        Rakdeel to enrich.
-    """
-    if not rakdeel.omschrijving.strip():
-        return
-    description = await RakdeelOmschrijving.classificeer_omschrijving(rakdeel.omschrijving)
-    _apply_description(rakdeel, description)
-
-
-async def _classify_generic_defects(rak: Rak) -> None:
-    """Replace generic defects throughout the Rak hierarchy with classified results.
-
-    Parameters
-    ----------
-    rak : Rak
-        Rak whose generic defects should be classified.
-    """
-    owners = list(_walk_models(rak))
-    generic_defects = [(owner, gebrek) for owner in owners for gebrek in owner.gebreken if type(gebrek) is Gebrek]
-    if not generic_defects:
-        return
-
-    classified = await asyncio.gather(*(Gebrek.classify_gebrek(gebrek) for _, gebrek in generic_defects))
-    replacements = {id(gebrek): result for (_, gebrek), result in zip(generic_defects, classified)}
-    for owner in owners:
-        owner.gebreken = [
-            replacement for gebrek in owner.gebreken for replacement in replacements.get(id(gebrek), [gebrek])
-        ]
-
-
-async def process_rak(rak: Rak) -> None:
-    """Enrich Rakdelen from descriptions and classify generic defects.
+def process_rak(rak: Rak) -> None:
+    """Extract Rakdeel information and classify defect source descriptions.
 
     Parameters
     ----------
     rak : Rak
         Rak loaded from Nomic CSV files.
     """
-    await asyncio.gather(*(_expand_rakdeel(rakdeel) for rakdeel in rak.rakdelen))
-    await _classify_generic_defects(rak)
+    rak.extract_rakdelen_info()
+    for rakdeel in rak.rakdelen:
+        if rakdeel.extracted_info is not None:
+            _apply_description(rakdeel, rakdeel.extracted_info)
+    rak.classify_gebreken()
 
 
 def _resolve_paths(rak_code: str | None, csv_dir: Path | None, output_dir: Path | None) -> tuple[Path, Path | None]:
@@ -214,7 +166,7 @@ def _process_and_export_rak(csv_dir: Path, output_dir: Path | None) -> Path:
     logger.info(f"Loaded Rak {rak.raknaam} with {len(rak.rakdelen)} rakdelen")
 
     logger.info("Enriching rakdelen and classifying generic defects")
-    asyncio.run(process_rak(rak))
+    process_rak(rak)
 
     export_path = export_rak_to_excel(rak, output_dir)
     logger.info(f"Processed Rak exported to {export_path}")
@@ -232,7 +184,7 @@ def _get_rak_dataframes(rak: Rak) -> dict[str, pd.DataFrame]:
     Returns
     -------
     dict[str, pandas.DataFrame]
-        Table dataframes using the same tables as the PDF-to-Excel export.
+        Table dataframes for the Nomic Excel export.
     """
     dataframes = {
         RAK_TABLE_NAME: rak._get_rak_df(),
@@ -248,15 +200,45 @@ def _get_rak_dataframes(rak: Rak) -> dict[str, pd.DataFrame]:
         KESPEN_TABLE_NAME: rak._get_kespen_df(),
         TOESTANDBEPALINGEN_TABLE_NAME: rak._get_toestandsbepalingen_df(),
         ONVERWACHT_RESULTATEN_TABLE_NAME: rak._get_onverwacht_resultaten_df(),
-        GEBREKEN_TABLE_NAME: rak._get_gebreken_df(),
     }
-    dataframes.update(
-        {
-            f"{GEBREKEN_TABLE_NAME}_{gebrek_type}": dataframe
-            for gebrek_type, dataframe in rak._get_gebreken_per_type_dfs().items()
-        }
-    )
+    dataframes.update(gebreken_dataframes(_get_gebreken_rows(rak)))
     return dataframes
+
+
+def _get_gebreken_rows(rak: Rak) -> list[dict[str, object]]:
+    """Build rows linking each source description to its classified defects.
+
+    Parameters
+    ----------
+    rak : Rak
+        Processed Rak to export.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        Rows containing the source description and one classified defect each.
+    """
+    rows = []
+    pending: list[tuple[RakBaseModel, str]] = [(rak, "")]
+    visited: set[int] = set()
+    while pending:
+        owner, parent_path = pending.pop()
+        if id(owner) in visited:
+            continue
+        owner_path = f"{parent_path}/{owner.identifier}" if parent_path else owner.identifier
+        visited.add(id(owner))
+        rakdeel_id, model_pad = haal_rakdeel_id_en_model_pad(owner_path)
+
+        for description in owner.gebreksomschrijvingen:
+            if description.extracted_gebreken is None:
+                raise ValueError(f"Gebrekomschrijving {description.codering!r} has not been classified yet.")
+            source_fields = description.model_dump(mode="python", exclude={"extracted_gebreken", "gebrek_type"})
+            source_fields.update(rak_id=rak.raknaam, rakdeel_id=rakdeel_id, model_pad=model_pad)
+            rows.extend(gebrek_rows_from_source(source_fields, description.extracted_gebreken))
+
+        pending.extend((child, owner_path) for child in reversed(owner.children))
+
+    return rows
 
 
 def export_rak_to_excel(rak: Rak, output_dir: Path | None) -> Path:
@@ -279,18 +261,7 @@ def export_rak_to_excel(rak: Rak, output_dir: Path | None) -> Path:
     excel_path = export_dir / f"{rak.raknaam}.xlsx"
     dataframes = _get_rak_dataframes(rak)
 
-    with pd.ExcelWriter(excel_path, engine="openpyxl") as writer:
-        for name, dataframe in dataframes.items():
-            logger.info(f"Exporting {len(dataframe)} rows from {name} to Excel sheet")
-            dataframe = remove_unsafe_values_for_excel(dataframe)
-            sheet_name = name[:30]
-            dataframe.to_excel(writer, sheet_name=sheet_name, index=False)
-
-            worksheet = writer.sheets[sheet_name]
-            for column in worksheet.columns:
-                max_length = max((len(str(cell.value)) for cell in column if cell.value), default=0)
-                column_letter = column[0].column_letter
-                worksheet.column_dimensions[column_letter].width = min(max_length + 2, 50)
+    write_excel_dataframes(dataframes, excel_path)
 
     logger.info(f"Excel file saved: {excel_path}")
     return excel_path

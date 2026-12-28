@@ -5,12 +5,8 @@
 Deze tool ondersteunt het **ARK-proces** (Amsterdamse Risicobeoordeling Kademuren) van de Gemeente Amsterdam door duikinspecties automatisch te transformeren naar gestructureerde data. 
 
 ### Wat doet de tool?
-Duikinspectierapporten (PDF-formaat van Nebest) worden:
-1. Ingelezen met **Azure Document Intelligence** voor tekstherkenning
-2. Geanalyseerd met **AI-gebaseerde classificatie** voor gebrekdetectie
-3. Omgezet naar een gevalideerde datastructuur (Pydantic models)
-4. Geëxporteerd naar **JSON** of **Excel**
-5. Klaargezet voor integratie met [Viktor](https://www.viktor.ai/) en de [ARK-tool](https://github.com/ic144/ark-automatiseren)
+Nomic CSV-exports worden ingelezen als Pydantic-modellen, optioneel met Azure OpenAI
+verrijkt en naar JSON of Excel geëxporteerd. Directe PDF-verwerking wordt niet ondersteund.
 
 ---
 
@@ -30,58 +26,86 @@ uv sync
 
 # Maak een .env bestand aan met Azure credentials
 cp .env.example .env
-# Vul je Azure Document Intelligence en OpenAI credentials in
+# Vul je Azure OpenAI credentials in
 ```
 
 ### 3. Benodigde Environment Variabelen (.env)
 ```env
-# Azure Document Intelligence
-AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT=https://your-resource.cognitiveservices.azure.com/
-AZURE_DOCUMENT_INTELLIGENCE_KEY=your-key-here
-
 # Azure OpenAI (voor LLM-gebaseerde gebrekdetectie)
-AZURE_OPENAI_ENDPOINT=https://your-openai.openai.azure.com/
-AZURE_OPENAI_API_KEY=your-api-key
-AZURE_OPENAI_DEPLOYMENT_NAME=gpt-4o
-AZURE_OPENAI_API_VERSION=2024-08-01-preview
+AZURE_OPENAI_ENDPOINT=
+AZURE_OPENAI_KEY=
+AZURE_MODEL_NAME=gpt-6-luna
+AZURE_OPENAI_API_VERSION=2025-04-01-preview
 ```
+
+### Van Nomic CSV's naar Excel
+Om nomic CSV's om te zetten naar een excel met gestructuureerde tabellen en geclassificeerde constructieomschrijvingen en gebreken, draaie het `nomic_csv_to_excel` script:
+
+1. Zet je Nomic csvs in de map `data/nomic/csv`, met de rakcode als mapnaam voor de specifieke rakken (e.g. `data/nomic/csv/AMS0601`)
+2. Draai `uv run scripts/nomic_csv_to_excel.py --rakcode AMS0601` of voor alle rakken in de csv map `uv run scripts/nomic_csv_to_excel.py --all`. Hiervoor moet je `.env` goed zijn ingesteld.
+3. Dit levert één excel per rak op in `data/nomic/processed`
+4. Om alle losse Excel bestanden samen te voegen tot één bestand, draai `uv run scripts/aggregate_processed_excels.py`. Dit plaatst een geaggregeerd excel bestand `alle_rakken.xlsx` in de `processed` map.
 
 ### Command-line interface
 
-De tool kan worden gebruikt via de command-line om duikinspectierapporten te verwerken:
+De CLI leest een Nomic CSV-map, classificeert de gebrekomschrijvingen en schrijft JSON:
 
 ```bash
-uv run tekstherkenning-ark -i <input_pdf_path> [-o <output_directory>]
+uv run tekstherkenning-ark -i <csv-directory> [-o <output-directory>]
 ```
 
 **Parameters:**
-- `-i`, `--input`: Pad naar het input PDF bestand (verplicht)
+- `-i`, `--input`: Map met de Nomic CSV-bestanden voor één rak (verplicht)
 - `-o`, `--output`: Output directory voor het JSON bestand (optioneel, default: huidige directory)
-- `--no-cache`: Gebruik geen cache voor Azure Document Intelligence (optioneel)
 
 **Voorbeelden:**
 
 ```bash
-# Verwerk een rapport en sla op in huidige directory
-uv run tekstherkenning-ark -i data/duikrapporten/HEG0201_Houtmonstername.pdf
-
-# Verwerk een rapport en sla op in specifieke directory
-uv run tekstherkenning-ark -i data/duikrapporten/HEG0201_Houtmonstername.pdf -o data/json_exports
-
-# Verwerk zonder cache te gebruiken
-uv run tekstherkenning-ark -i data/duikrapporten/HEG0201_Houtmonstername.pdf -o output --no-cache
+uv run tekstherkenning-ark -i data\nomic\csv\HEG0201 -o data\json_exports
 ```
 
-De output wordt automatisch opgeslagen met een bestandsnaam gebaseerd op de rakcode (bijv. `HEG0201`) en een timestamp in het formaat: `{rakcode}_{YYMMDD_HHMM}.json`
+Het uitvoerbestand krijgt de raknaam en een tijdstempel. De uitvoermap wordt
+aangemaakt als die nog niet bestaat. Een classificatiefout wordt gemeld en levert geen JSON-export op.
 
-**Belangrijke punten:**
-- Het PDF bestand moet een geldige rakcode bevatten (bijv. HEG0201, AMS0601)
-- PDF's met "boorweestand" in de bestandsnaam worden automatisch afgewezen, aangezien dit type rapport niet wordt ondersteund
-- De output directory wordt automatisch aangemaakt als deze nog niet bestaat
+### Nomic CSV-bestanden
+
+`Rak.from_nomic_csvs(csv_dir)` leest de oorspronkelijke gebrekomschrijvingen in op de
+bijbehorende onderdelen, zonder een LLM aan te roepen. De bronrijen staan in
+`gebreksomschrijvingen`; `gebreken` bevat alleen resultaten die later zijn toegevoegd.
+Een Excel-export van een onbewerkt ingelezen rak bevat daarom nog geen geclassificeerde gebreken.
+
+Het bestaande script `uv run python scripts\nomic_csv_to_excel.py --csv-dir <map>`
+verrijkt de omschrijvingen en classificeert de gebreken met de bestaande LLM-workflow.
+Als er al gebreken aanwezig zijn, moet je eerst `rak.clear_classified_gebreken()`
+aanroepen. Dit verwijdert de gebreken in de hele hiërarchie, maar bewaart de bronrijen.
+
+### Alleen gebrekomschrijvingen classificeren
+
+Gebruik dit script om ruwe gebrekomschrijvingen uit een Nomic CSV of XLSX te classificeren,
+zonder de overige Rak-modellen in te lezen:
+
+```powershell
+uv run python scripts\classificeer_gebreken.py data\nomic\csv\HEG0201\gebrekomschrijvingen.csv
+uv run python scripts\classificeer_gebreken.py data\nomic\csv\HEG0201\gebrekomschrijvingen.csv -o data\excel_exports\gebreken.xlsx
+uv run python scripts\classificeer_gebreken.py data\input.xlsx --sheet gebrekomschrijvingen -o data\excel_exports\gebreken.xlsx
+```
+
+De kolommen `codering` en `omschrijving` zijn verplicht; overige bronkolommen blijven behouden.
+Bij een Excel-invoer wordt standaard het eerste werkblad gelezen; gebruik `--sheet` voor een ander werkblad.
+Zonder `-o` wordt `data\excel_exports\<invoernaam>_geclassificeerd.xlsx` gebruikt.
+Het uitvoerbestand moet nieuw zijn en krijgt een `gebreken`-werkblad en een werkblad per gevonden gebrekstype,
+zoals bij de Nomic-export. Een omschrijving met meerdere gebreken krijgt meerdere rijen; een omschrijving
+zonder gebreken blijft als rij zonder gebrekstype behouden. Bronkolommen met dezelfde naam als uitvoervelden
+worden hernoemd met het voorvoegsel `nomic_`, zodat beide waarden behouden blijven.
+CSV-bronwaarden worden als tekst ingelezen; tekst en regelafbrekingen blijven behouden in de uitvoer.
+Tekst die op een Excel-formule lijkt wordt als tekst opgeslagen, niet als formule.
+Voor niet-gecachete resultaten zijn de Azure OpenAI-instellingen hierboven nodig.
+De classificatie verwerkt omschrijvingen parallel met dezelfde limiet als de Nomic-workflow.
+Identieke combinaties van codering en omschrijving worden één keer geclassificeerd.
 
 ### Excel-exports vergelijken
 
-Vergelijk twee exports van `scripts/create_as_excel.py`: een ground truth (GT) en een nieuwe versie (NV).
+Vergelijk twee Excel-exports: een ground truth (GT) en een nieuwe versie (NV).
 
 ```powershell
 uv run python scripts\compare_excel_exports.py data\excel_exports\gt.xlsx data\excel_exports\nv.xlsx --output data\excel_exports\verschillen.xlsx
@@ -126,7 +150,6 @@ tekstherkenning-ark/
 ├── src/tekstherkenning_ark/       # Hoofdbroncode
 │   ├── models/                     # Pydantic datamodellen (Rak, Rakdeel, Paal, etc.)
 │   ├── llm/                        # LLM-gebaseerde classificatie en detectie
-│   ├── document/                   # Document parsing logica
 │   ├── enums.py                    # Enumeraties voor gestandaardiseerde waarden
 │   ├── utils.py                    # Hulpfuncties
 │   ├── logger.py                   # Logging configuratie
@@ -135,19 +158,16 @@ tekstherkenning-ark/
 │   ├── test_*.py                   # Test bestanden per component
 │   ├── conftest.py                 # Pytest fixtures en configuratie
 │   ├── data/                       # Test data
-│   └── scripts/                    # Test scripts
 ├── scripts/                        # Utility scripts voor data processing
 ├── docs/                           # Documentatie
 │   ├── datamodel.mermaid           # Datamodel visualisatie
 │   ├── llm-gebrektype-detectie.md  # LLM detectie documentatie
 │   ├── uitleg_velden_ark.md        # ARK velden mapping
-│   └── gebruik_doc_intelligence.md # Document Intelligence gebruik
 ├── data/                           # Data directory (niet in git)
-│   ├── duikrapporten/              # Input PDF rapporten
+│   ├── nomic/                      # Input Nomic CSV-bestanden
 │   ├── json_exports/               # Geëxporteerde JSON bestanden
 │   ├── excel_exports/              # Geëxporteerde Excel bestanden
 │   └── logs/                       # Processing logs
-├── main.py                         # Hoofd entry point
 ├── pyproject.toml                  # Project configuratie en dependencies
 └── README.md                       # Deze documentatie
 ```
@@ -165,14 +185,12 @@ Tests zijn georganiseerd per component met:
 
 ```mermaid
 graph LR
-    A[PDF Duikrapport<br/>Nebest] --> B[Azure Document<br/>Intelligence]
-    B --> C[Tekstherkenning ARK<br/>Parser + AI]
+    A[Nomic CSV-export] --> C[Tekstherkenning ARK<br/>Parser + AI]
     C --> D[JSON Export<br/>Gestructureerde Data]
     D --> E[Viktor Platform]
     E --> F[ARK-tool<br/>Risicobeoordeling]
     
     style A fill:#e1f5ff
-    style B fill:#fff4e1
     style C fill:#e8f5e9
     style D fill:#f3e5f5
     style E fill:#fce4ec
@@ -180,15 +198,12 @@ graph LR
 ```
 
 ### Proces Flow Details
-1. **Input**: PDF duikinspectierapporten van Nebest
-2. **OCR/Extractie**: Azure Document Intelligence leest tabellen, paragrafen en tekst
-3. **Parsing & AI**: 
+1. **Input**: Nomic CSV-bestanden voor één rak
+2. **Parsing & AI**:
    - Structuur wordt herkend en gevalideerd
    - LLM classificeert gebrektypes intelligent
    - Data wordt omgezet naar Pydantic models
-4. **Export**: JSON/Excel output met gevalideerde data
-5. **Viktor Integratie**: Gestructureerde data wordt ingelezen in Viktor
-6. **ARK-tool**: Finale risicobeoordeling en rapportage
+3. **Export**: JSON/Excel output met gevalideerde data
 
 ---
 
@@ -231,29 +246,13 @@ graph TD
 - **BuikInWand** - Uitbuiging/convexe vervorming
 - **Scheefstand** - Afwijking van verticale stand
 - **OnderloopsheidschermBeschadigd** - Schade aan onderloopsheidscherm
+- **VloerBeschadigd** - Schade aan de vloer, inclusief scheuren in een houten vloer
 
 Zie [docs/datamodel.mermaid](docs/datamodel.mermaid) voor het volledige UML class diagram.
 
 ---
 
 ## AI en Azure Resources
-
-### Azure Document Intelligence
-**Doel:** Optical Character Recognition (OCR) en layout analyse van PDF-documenten.
-
-**Gebruik:**
-- Extractie van tabellen, paragrafen en tekst uit duikinspectierapporten
-- Layout herkenning voor structuuranalyse
-- Multi-page document processing
-
-**Setup:**
-1. Maak een Azure Document Intelligence resource aan in Azure Portal
-2. Verkrijg endpoint en API key
-3. Configureer in `.env` bestand
-
-**Resources:**
-- [Azure Document Intelligence Docs](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/)
-- [Python SDK](https://pypi.org/project/azure-ai-documentintelligence/)
 
 ### Azure OpenAI (LLM-gebaseerde Gebrekdetectie)
 **Doel:** Intelligente classificatie van gebrektypen met contextbegrip.
@@ -279,8 +278,9 @@ Traditionele keyword-matching faalt bij:
 - [LLM Gebrekdetectie Details](docs/llm-gebrektype-detectie.md)
 
 ### Caching en Performance
-- Document Intelligence resultaten worden gecached in `data/logs/`
-- LLM classificaties worden gecached om kosten te reduceren
+- LLM-classificaties worden als JSON-bestanden gecached in `data/.cache/`; deze
+  bevatten prompts, brontekst en resultaten en moeten daarom beschermd worden.
+  Een wijziging van het responseschema of de prompts geeft een nieuwe cachesleutel.
 - Cache management scripts: `clear_llm_cache.py`, `delete_llm_cache.py`
 
 ---
@@ -291,7 +291,6 @@ Traditionele keyword-matching faalt bij:
 | Package | Versie | Gebruik |
 |---------|--------|---------|
 | **pydantic** | ≥2.12.5 | Datavalidatie en type-safe models |
-| **azure-ai-documentintelligence** | ≥1.0.0 | OCR en document parsing |
 | **openai** | ≥2.15.0 | Azure OpenAI integratie voor LLM |
 | **tiktoken** | ≥0.12.0 | Token counting voor LLM calls |
 | **python-dotenv** | ≥1.0.0 | Environment variabelen management |
@@ -312,41 +311,6 @@ Traditionele keyword-matching faalt bij:
 | **isort** | - | Import sorting |
 
 ---
-
-## Gebruik
-
-### Command-line interface
-
-De tool kan worden gebruikt via de command-line om duikinspectierapporten te verwerken:
-
-```bash
-uv run tekstherkenning-ark -i <input_pdf_path> [-o <output_directory>]
-```
-
-**Parameters:**
-- `-i`, `--input`: Pad naar het input PDF bestand (verplicht)
-- `-o`, `--output`: Output directory voor het JSON bestand (optioneel, default: huidige directory)
-- `--no-cache`: Gebruik geen cache voor Azure Document Intelligence (optioneel)
-
-**Voorbeelden:**
-
-```bash
-# Verwerk een rapport en sla op in huidige directory
-uv run tekstherkenning-ark -i data/duikrapporten/HEG0201_Houtmonstername.pdf
-
-# Verwerk een rapport en sla op in specifieke directory
-uv run tekstherkenning-ark -i data/duikrapporten/HEG0201_Houtmonstername.pdf -o data/json_exports
-
-# Verwerk zonder cache te gebruiken
-uv run tekstherkenning-ark -i data/duikrapporten/HEG0201_Houtmonstername.pdf -o output --no-cache
-```
-
-De output wordt automatisch opgeslagen met een bestandsnaam gebaseerd op de rakcode (bijv. `HEG0201`) en een timestamp in het formaat: `{rakcode}_{YYMMDD_HHMM}.json`
-
-**Belangrijke punten:**
-- Het PDF bestand moet een geldige rakcode bevatten (bijv. HEG0201, AMS0601)
-- PDF's met "boorweestand" in de bestandsnaam worden automatisch afgewezen, aangezien dit type rapport niet wordt ondersteund
-- De output directory wordt automatisch aangemaakt als deze nog niet bestaat
 
 ## Samenwerken
 
@@ -374,7 +338,6 @@ Zie de [docs/](docs/) folder voor gedetailleerde documentatie:
 - [datamodel.mermaid](docs/datamodel.mermaid) - Volledig UML class diagram
 - [llm-gebrektype-detectie.md](docs/llm-gebrektype-detectie.md) - LLM classificatie details
 - [uitleg_velden_ark.md](docs/uitleg_velden_ark.md) - Mapping duikrapporten naar ARK-velden
-- [gebruik_doc_intelligence.md](docs/gebruik_doc_intelligence.md) - Document Intelligence usage
 - [testing.md](docs/testing.md) - Testing strategieën
 - [logging.md](docs/logging.md) - Logging configuratie
 

@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 
+from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import NietBeschikbaar
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 
 
@@ -91,6 +95,24 @@ class Boorweerstandsmeting(RakBaseModel):
             if not measurement.rakdeel_id.strip():
                 raise ValueError("A Nomic boorweerstandsmeting row has no rakdeel_id")
         return measurements
+
+    @classmethod
+    def from_nomic_csv(cls, csv_dir: Path) -> list[Boorweerstandsmeting] | None:
+        """Load boorweerstandsmetingen when their optional Nomic CSV exists.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing the Nomic CSV files.
+
+        Returns
+        -------
+        list[Boorweerstandsmeting] | None
+            Measurements in source row order, or ``None`` when the CSV is absent.
+        """
+        csv_path = csv_dir / constants.BOORWEERSTANDSMETING_CSV_FNAME
+        frame = read_nomic_csv(csv_path, optional=True)
+        return cls.from_nomic_df(frame) if frame is not None else None
 
     @property
     def identifier(self) -> str:

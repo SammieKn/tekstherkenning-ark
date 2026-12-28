@@ -1,15 +1,15 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TypeVar
 
 import pandas as pd
+from openai import AzureOpenAI
 from pydantic import Field, computed_field
 
-from tekstherkenning_ark import constants, utils
-from tekstherkenning_ark.document.smart_document import RakdeelSectie
-from tekstherkenning_ark.document.structured_table import StructuredTable
+from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.llm.rakdeel_omschrijving import RakdeelOmschrijving
+from tekstherkenning_ark.llm_classifier import RAKDEEL_PROMPT, extract_model_from_text
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import (
@@ -22,12 +22,15 @@ from tekstherkenning_ark.models.gebrek import (
     ScheurHout,
     ScheurMetselwerk,
 )
+from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models.kesp import Kesp
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.onderloopsheidscherm import Onderloopsheidscherm
 from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat, OnverwachtResultaatType
 from tekstherkenning_ark.models.paal import Paal
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel, T_Gebrek
+from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 from tekstherkenning_ark.models.toestand_onderdeel import ToestandOnderdeel
 from tekstherkenning_ark.models.vloer import Vloer
 from tekstherkenning_ark.utils import get_kesp_id, get_paal_id
@@ -65,6 +68,8 @@ class Rakdeel(RakBaseModel):
 
     # De constructie omschrijving
     omschrijving: str = ""
+
+    extracted_info: RakdeelInfo | None = None
 
     # Te vinden in paragraaf 5.x, eerste zin.
     lengte_m_omschrijving: float | NietBeschikbaar | None = None
@@ -104,10 +109,51 @@ class Rakdeel(RakBaseModel):
             )
         return rakdelen
 
+    @classmethod
+    def from_nomic_csv(cls, csv_dir: Path) -> list[Rakdeel]:
+        """Load rakdelen from the Nomic CSV directory.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing the Nomic CSV files.
+
+        Returns
+        -------
+        list[Rakdeel]
+            Rakdelen in source row order.
+        """
+        csv_path = csv_dir / constants.RAKDEEL_CSV_FNAME
+        return cls.from_nomic_df(read_nomic_csv(csv_path))
+
     @property
     def identifier(self) -> str:
         """Return a string that uniquely identifies this Rakdeel instance."""
         return str(self.rakdeel_id)
+
+    def extract_info(self, client: AzureOpenAI | None = None, use_cache: bool = True) -> RakdeelInfo:
+        """Extract and store structured information from this Rakdeel's description.
+
+        Parameters
+        ----------
+        client : AzureOpenAI | None, default=None
+            Optional client for uncached model requests.
+        use_cache : bool, default=True
+            Whether to reuse a cached extraction.
+
+        Returns
+        -------
+        RakdeelInfo
+            Extracted information stored on this Rakdeel.
+        """
+        self.extracted_info = extract_model_from_text(
+            RakdeelInfo,
+            RAKDEEL_PROMPT,
+            self.omschrijving,
+            client=client,
+            use_cache=use_cache,
+        )
+        return self.extracted_info
 
     @computed_field
     @property
@@ -240,110 +286,52 @@ class Rakdeel(RakBaseModel):
         if self.toestand_onderdelen:
             self.assign_toestandsbepalingen_to_children()
 
-    @classmethod
-    async def from_smart_doc_section(
-        cls, section: RakdeelSectie, kespen_dict: dict[str, list[Kesp]], palen_dict: dict[str, list[Paal]]
-    ) -> Rakdeel:
-        """Genereer een lijst van Rakdeel modellen vanuit een lijst van RakdeelSectie modellen.
-
-        Args:
-            sections (list[RakdeelSectie]): Lijst van RakdeelSectie modellen.
-
-        Returns:
-            list[Rakdeel]: Lijst van gegenereerde Rakdeel modellen.
-        """
-
-        # Parse constructieomschrijving met LLM
-        # dit is van belang voor paragrafen die aangemaakt worden vanuit de tekeningen (symbolen).
-        omschrijving = ""
-        for paragraaf in section.beschrijving:
-            if len(paragraaf.content.strip()) > 20:
-                omschrijving += paragraaf.content + "\n"
-        rakdeel_omschrijving = await RakdeelOmschrijving.classificeer_omschrijving(omschrijving)
-
-        toestand_onderdelen = ToestandOnderdeel.from_toestandbepaling_table(section.toestand_tabel)
-
-        # Parse gebrekentabel
-        gebreken = await Gebrek.from_doc_tables(section.gebreken_tabel)
-        overige_gebreken = cls.assign_gebreken_to_palen_kespen(gebreken, palen_dict, kespen_dict)
-
-        # Verkrijg palen en kespen voor dit rakdeel
-        palen = cls.get_for_constructie_naam(section.constructie_naam, palen_dict)
-        kespen = cls.get_for_constructie_naam(section.constructie_naam, kespen_dict)
-
-        # stap 3 is de eigenschappen van onderbouw en bovenbouw te koppelen
-        onderbouw = Onderbouw(
-            palen=palen,
-            kespen=kespen,
-            onderloopsheidscherm=Onderloopsheidscherm.from_rakdeel_omschrijving(rakdeel_omschrijving),
-            vloer=Vloer.from_rakdeel_omschrijving(rakdeel_omschrijving),
-            materiaal=rakdeel_omschrijving.materiaal_onderbouw,
-            materiaal_fundering=rakdeel_omschrijving.materiaal_fundering,
-        )
-        bovenbouw = Bovenbouw(
-            materiaal=rakdeel_omschrijving.materiaal_bovenbouw,
-            bovenkant_deksteen_cm_tov_nap=rakdeel_omschrijving.bovenkant_deksteen_cm,
-        )
-
-        rakdeel = Rakdeel(
-            bovenbouw=bovenbouw,
-            lengte_m_omschrijving=rakdeel_omschrijving.lengte_rakdeel,
-            onderbouw=onderbouw,
-            rakdeel_id=section.constructie_naam,
-            bouwjaar=rakdeel_omschrijving.bouwjaar,
-            omschrijving=omschrijving,
-            toestand_onderdelen=toestand_onderdelen,
-        )
-
-        # Add gebreken to rakdeel and subcomponents
-        rakdeel.assign_overige_gebreken_to_children(overige_gebreken)
-
-        return rakdeel
-
     @staticmethod
     def assign_gebreken_to_palen_kespen(
-        gebreken: list[Gebrek], palen_dict: dict[str, list[Paal]], kespen_dict: dict[str, list[Kesp]]
-    ) -> list[Gebrek]:
-        """Probeer gebreken toe te wijzen aan palen of kespen op basis van codering. Als dit niet lukt, worden ze teruggegeven als 'overige gebreken'."""
-        overige_gebreken = []
+        gebreksomschrijvingen: list[GebrekOmschrijving],
+        palen_dict: dict[str, list[Paal]],
+        kespen_dict: dict[str, list[Kesp]],
+    ) -> list[GebrekOmschrijving]:
+        """Assign defect descriptions to piles or crossbeams based on their source coding."""
+        overige_omschrijvingen = []
 
-        for gebrek in gebreken:
+        for omschrijving in gebreksomschrijvingen:
 
             kesp = None
             paal = None
 
             # Probeer eerst aan kespen toe te wijzen
-            kesp_id = get_kesp_id(gebrek.codering)
+            kesp_id = get_kesp_id(omschrijving.codering)
             if kesp_id:
                 for kesp_list in kespen_dict.values():
                     kesp = next((k for k in kesp_list if k.kesp_nummer == kesp_id), None)
                     if kesp:
-                        kesp.gebreken.append(gebrek)
+                        kesp.gebreksomschrijvingen.append(omschrijving)
                         break
                 if not kesp:
                     logger.warning(
-                        f"Gevonden kesp ID '{kesp_id}' in gebrek codering zonder overeenkomende kesp in rakdeel."
+                        f"Gevonden kesp ID '{kesp_id}' in gebrekcodering zonder overeenkomende kesp in rakdeel."
                     )
 
             # Probeer dan aan palen toe te wijzen
             if not kesp:
-                paal_id = get_paal_id(gebrek.codering)
+                paal_id = get_paal_id(omschrijving.codering)
                 if paal_id:
                     for paal_list in palen_dict.values():
                         paal = next((p for p in paal_list if p.paal_nummer == paal_id), None)
                         if paal:
-                            paal.gebreken.append(gebrek)
+                            paal.gebreksomschrijvingen.append(omschrijving)
                             break
                     if not paal:
                         logger.warning(
-                            f"Gevonden paal ID '{paal_id}' in gebrek codering zonder overeenkomende paal in rakdeel."
+                            f"Gevonden paal ID '{paal_id}' in gebrekcodering zonder overeenkomende paal in rakdeel."
                         )
 
-            # Als het gebrek niet is toegewezen, voeg het toe aan de overige gebreken
+            # Als de omschrijving niet is toegewezen, geef deze terug als overige omschrijving.
             if paal is None and kesp is None:
-                overige_gebreken.append(gebrek)
+                overige_omschrijvingen.append(omschrijving)
 
-        return overige_gebreken
+        return overige_omschrijvingen
 
     @staticmethod
     def get_for_constructie_naam(rakdeel_id: str, obj_dict: dict[str, list[T]]) -> list[T]:
@@ -387,33 +375,27 @@ class Rakdeel(RakBaseModel):
         # Assign toestandsbepalingen that could not be classified to the rakdeel itself
         self.toestand_onderdelen = rakdeel_toestand_onderdelen
 
-    def assign_overige_gebreken_to_children(self, gebreken: list[Gebrek]) -> None:
-        """Voeg gebreken toe aan het model. Indien mogelijk worden gebreken
-        verdeeld over onderliggende componenten (kespen, palen, etc). Algemene
-        gebreken worden opgeslagen in het Rakdeel model zelf.
+    def assign_overige_gebreken_to_children(self, omschrijvingen: list[GebrekOmschrijving]) -> None:
+        """Assign source descriptions to a child based on their extracted defect types.
 
         Parameters
         ----------
-        gebreken : list[Gebrek]
-            Lijst van gebreken onttrokken uit de gebreken tabel in het duikrapport.
+        omschrijvingen : list[GebrekOmschrijving]
+            Defect source descriptions with completed extraction results.
         """
 
-        for gebrek in gebreken:
-            gebrek_assigned = False
+        bovenbouw_types = (Scheur, ScheurMetselwerk, LokaalVerdwenenMetselwerk, GrondVoerendGat, BuikInWand)
+        for omschrijving in omschrijvingen:
+            if omschrijving.extracted_gebreken is None:
+                raise ValueError(f"Gebrekomschrijving {omschrijving.codering!r} has not been classified yet.")
 
-            # Match gebreken to onderdeel
-            if isinstance(gebrek, (Scheur, ScheurMetselwerk, LokaalVerdwenenMetselwerk)):
-                self.bovenbouw.gebreken.append(gebrek)
-                gebrek_assigned = True
-
-            elif isinstance(gebrek, (GrondVoerendGat, BuikInWand)):
-                self.bovenbouw.gebreken.append(gebrek)
-                gebrek_assigned = True
-
-            elif isinstance(gebrek, OnderloopsheidschermBeschadigd):
+            extracted = omschrijving.extracted_gebreken
+            if extracted and all(isinstance(gebrek, bovenbouw_types) for gebrek in extracted):
+                self.bovenbouw.gebreksomschrijvingen.append(omschrijving)
+            elif extracted and all(isinstance(gebrek, OnderloopsheidschermBeschadigd) for gebrek in extracted):
                 if self.onderbouw.onderloopsheidscherm:
-                    self.onderbouw.onderloopsheidscherm.gebreken.append(gebrek)
-                    gebrek_assigned = True
-
-            if not gebrek_assigned:
-                self.gebreken.append(gebrek)
+                    self.onderbouw.onderloopsheidscherm.gebreksomschrijvingen.append(omschrijving)
+                else:
+                    self.gebreksomschrijvingen.append(omschrijving)
+            else:
+                self.gebreksomschrijvingen.append(omschrijving)

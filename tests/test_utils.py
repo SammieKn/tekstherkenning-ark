@@ -11,7 +11,6 @@ from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaat,
 # Import utils functions - this must come after models import
 from tekstherkenning_ark.utils import (
     clean_kesp_id,
-    get_table_content,
     parse_ja_nee,
     clean_paal_id,
     contains_paal_id,
