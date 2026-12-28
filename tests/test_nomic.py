@@ -101,11 +101,13 @@ def run_from_parsed_pdf(transport: httpx.MockTransport, output_dir: Path) -> Nom
     return asyncio.run(run())
 
 
-def test_default_client_uses_verified_windows_certificates(tmp_path, monkeypatch):
+def test_default_client_uses_platform_default_ssl_context_on_windows(tmp_path, monkeypatch):
     transport, _ = create_nomic_api()
     original_client = httpx.AsyncClient
     created_clients = []
     certificate_settings = []
+    default_context_calls = []
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
     def create_client(**kwargs):
         certificate_settings.append(kwargs.get("verify"))
@@ -113,7 +115,12 @@ def test_default_client_uses_verified_windows_certificates(tmp_path, monkeypatch
         created_clients.append(client)
         return client
 
+    def create_default_context():
+        default_context_calls.append(True)
+        return context
+
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(nomic_module.ssl, "create_default_context", create_default_context)
     monkeypatch.setattr(nomic_module.httpx, "AsyncClient", create_client)
 
     asyncio.run(Nomic.from_parsed_pdf(FILENAME, output_dir=tmp_path))
@@ -122,6 +129,7 @@ def test_default_client_uses_verified_windows_certificates(tmp_path, monkeypatch
     assert isinstance(context, ssl.SSLContext)
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname
+    assert default_context_calls == [True]
     assert created_clients[0].is_closed
 
 
