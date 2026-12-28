@@ -209,7 +209,7 @@ def test_location_object_ids_and_defect_descriptions_are_in_response_schema() ->
 def test_damage_guidance_is_sent_with_response_schema(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Send the classification and endpoint rules to the structured-output request."""
     monkeypatch.setattr(llm_classifier.constants, "CACHE_DIR", tmp_path)
-    monkeypatch.setenv("AZURE_MODEL_NAME", "test-model")
+    monkeypatch.setattr(llm_classifier.constants, "AZURE_MODEL_NAME", "test-model")
     client = Mock()
     client.responses.parse.side_effect = lambda **kwargs: SimpleNamespace(
         output_parsed=kwargs["text_format"].model_validate({"items": []})
@@ -231,7 +231,7 @@ def test_extract_cache_and_source_round_trip_preserve_identical_subtypes(
 ) -> None:
     """Keep distinct tagged subclasses with identical fields through extraction, cache, and source JSON."""
     monkeypatch.setattr(llm_classifier.constants, "CACHE_DIR", tmp_path)
-    monkeypatch.setenv("AZURE_MODEL_NAME", "test-model")
+    monkeypatch.setattr(llm_classifier.constants, "AZURE_MODEL_NAME", "test-model")
     values = {"afstand_van_startrak_m": 2.0, "breedte_cm": 3, "hoogte_cm": 4, "diepte_cm": 5}
     payload = {
         "items": [
@@ -279,7 +279,7 @@ def test_collection_rejects_unknown_kind() -> None:
 def test_cache_key_changes_when_response_schema_changes(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A cache written for an earlier schema must not be used by a same-named updated model."""
     monkeypatch.setattr(llm_classifier.constants, "CACHE_DIR", tmp_path)
-    monkeypatch.setenv("AZURE_MODEL_NAME", "test-model")
+    monkeypatch.setattr(llm_classifier.constants, "AZURE_MODEL_NAME", "test-model")
     original_model = create_model("Result", original=(str, ...))
     changed_model = create_model("Result", changed=(str, ...))
     client = Mock()
@@ -298,7 +298,7 @@ def test_cache_key_changes_when_response_schema_changes(tmp_path, monkeypatch: p
 def test_extract_retries_validation_errors_with_feedback(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Include the previous validation errors in the next classification request."""
     monkeypatch.setattr(llm_classifier.constants, "CACHE_DIR", tmp_path)
-    monkeypatch.setenv("AZURE_MODEL_NAME", "test-model")
+    monkeypatch.setattr(llm_classifier.constants, "AZURE_MODEL_NAME", "test-model")
     response_model = create_model("ValidationRetryResult", value=(str, ...))
     client = Mock()
 
@@ -324,7 +324,7 @@ def test_extract_retries_validation_errors_with_feedback(tmp_path, monkeypatch: 
 def test_extract_stops_after_maximum_validation_retries(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Propagate the final validation error after the configured number of retries."""
     monkeypatch.setattr(llm_classifier.constants, "CACHE_DIR", tmp_path)
-    monkeypatch.setenv("AZURE_MODEL_NAME", "test-model")
+    monkeypatch.setattr(llm_classifier.constants, "AZURE_MODEL_NAME", "test-model")
     response_model = create_model("ExhaustedValidationRetryResult", value=(str, ...))
     client = Mock()
     client.responses.parse.side_effect = lambda **kwargs: kwargs["text_format"].model_validate({})

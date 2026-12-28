@@ -10,35 +10,23 @@ from tekstherkenning_ark.db import Database, DatabaseSettings
 from tekstherkenning_ark.db_models import NomicRecord, Rak
 
 
-def test_local_sqlite_settings_resolve_relative_paths_from_working_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-
-    settings = DatabaseSettings.from_environment(
-        {
-            "USE_LOCAL_DB": "true",
-            "LOCAL_DB_FILE": r"nested\local # 100%.sqlite",
-        }
-    )
+def test_local_sqlite_settings_resolve_paths(tmp_path: Path) -> None:
+    settings = DatabaseSettings(local_db_file=tmp_path / "nested" / "local # 100%.sqlite")
     url = settings.connection_url
 
     assert settings.use_local_db is True
-    assert settings.local_db_file == tmp_path / "nested" / "local # 100%.sqlite"
     assert url.drivername == "sqlite"
     assert url.database == str(settings.local_db_file)
 
 
 def test_external_postgresql_settings_encode_credentials_and_require_ssl() -> None:
-    settings = DatabaseSettings.from_environment(
-        {
-            "USE_LOCAL_DB": "false",
-            "DB_SERVER_NAME": "postgres.example.invalid",
-            "DB_NAME": "ark",
-            "DB_USER": "test-user",
-            "DB_PASSWORD": "safe:/password",
-            "DB_PORT": "5433",
-        }
+    settings = DatabaseSettings(
+        use_local_db=False,
+        db_server_name="postgres.example.invalid",
+        db_name="ark",
+        db_user="test-user",
+        db_password="safe:/password",
+        db_port=5433,
     )
     url = make_url(settings.connection_url.render_as_string(hide_password=False))
 
@@ -51,11 +39,9 @@ def test_external_postgresql_settings_encode_credentials_and_require_ssl() -> No
 
 
 def test_external_database_url_uses_postgresql_driver_by_default() -> None:
-    settings = DatabaseSettings.from_environment(
-        {
-            "USE_LOCAL_DB": "false",
-            "DATABASE_URL": "postgresql://test-user:test-password@postgres.example.invalid/ark",
-        }
+    settings = DatabaseSettings(
+        use_local_db=False,
+        database_url="postgresql://test-user:test-password@postgres.example.invalid/ark",
     )
 
     assert settings.connection_url.drivername == "postgresql+psycopg2"

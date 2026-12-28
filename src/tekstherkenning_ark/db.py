@@ -1,19 +1,17 @@
 from __future__ import annotations
 
-import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
 
-from dotenv import load_dotenv
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.engine import URL, Dialect, Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.orm.interfaces import ORMOption
 
-from tekstherkenning_ark.constants import DEFAULT_DATABASE_FILE
+from tekstherkenning_ark import constants
 from tekstherkenning_ark.db_models import Base
 
 
@@ -21,73 +19,25 @@ from tekstherkenning_ark.db_models import Base
 class DatabaseSettings:
     """Connection settings for local SQLite or an external SQLAlchemy database."""
 
-    use_local_db: bool = True
-    local_db_file: Path = DEFAULT_DATABASE_FILE
-    database_url: str | None = field(default=None, repr=False)
-    db_server_name: str | None = None
-    db_name: str | None = None
-    db_user: str | None = None
-    db_password: str | None = field(default=None, repr=False)
-    db_port: int = 5432
-    echo: bool = False
+    use_local_db: bool = constants.USE_LOCAL_DB
+    local_db_file: Path = constants.LOCAL_DB_FILE
+    database_url: str | None = field(default=constants.DATABASE_URL, repr=False)
+    db_server_name: str | None = constants.DB_SERVER_NAME
+    db_name: str | None = constants.DB_NAME
+    db_user: str | None = constants.DB_USER
+    db_password: str | None = field(default=constants.DB_PASSWORD, repr=False)
+    db_port: int = constants.DB_PORT
+    echo: bool = constants.ECHO
 
-    @classmethod
-    def from_environment(cls, environment: Mapping[str, str] | None = None) -> DatabaseSettings:
-        """Create settings from process environment values.
-
-        Parameters
-        ----------
-        environment : Mapping[str, str] | None, default=None
-            Values to read. The process environment is used when omitted.
-
-        Raises
-        ------
-        ValueError
-            If boolean, port, or remote connection settings are invalid.
-        """
-        values = os.environ if environment is None else environment
-        use_local_db = cls._parse_bool(values.get("USE_LOCAL_DB", "true"), "USE_LOCAL_DB")
-        filename = values.get("LOCAL_DB_FILE", "").strip()
-        local_db_file = Path(filename).expanduser() if filename else DEFAULT_DATABASE_FILE
-        if not local_db_file.is_absolute():
-            local_db_file = Path.cwd() / local_db_file
-        local_db_file = local_db_file.resolve()
-        if local_db_file.is_dir():
-            raise ValueError("LOCAL_DB_FILE must point to a SQLite file, not a directory.")
-
-        database_url = values.get("DATABASE_URL", "").strip() or None
-        db_server_name = values.get("DB_SERVER_NAME", "").strip() or None
-        db_name = values.get("DB_NAME", "").strip() or None
-        db_user = values.get("DB_USER", "").strip() or None
-        db_password = values.get("DB_PASSWORD", "").strip() or None
-        try:
-            db_port = int(values.get("DB_PORT", "5432"))
-        except ValueError as error:
-            raise ValueError("DB_PORT must be an integer.") from error
-
-        if not use_local_db and database_url is None and not all((db_server_name, db_name, db_user)):
+    def __post_init__(self) -> None:
+        """Validate the selected backend's required settings."""
+        if self.use_local_db:
+            local_db_file = self.local_db_file.expanduser().resolve()
+            if local_db_file.is_dir():
+                raise ValueError("LOCAL_DB_FILE must point to a SQLite file, not a directory.")
+            object.__setattr__(self, "local_db_file", local_db_file)
+        elif self.database_url is None and not all((self.db_server_name, self.db_name, self.db_user)):
             raise ValueError("Set DATABASE_URL or DB_SERVER_NAME, DB_NAME, and DB_USER when USE_LOCAL_DB is false.")
-
-        return cls(
-            use_local_db=use_local_db,
-            local_db_file=local_db_file,
-            database_url=database_url,
-            db_server_name=db_server_name,
-            db_name=db_name,
-            db_user=db_user,
-            db_password=db_password,
-            db_port=db_port,
-            echo=cls._parse_bool(values.get("ECHO", "false"), "ECHO"),
-        )
-
-    @staticmethod
-    def _parse_bool(value: str, name: str) -> bool:
-        normalized = value.strip().lower()
-        if normalized in {"1", "true", "yes", "on"}:
-            return True
-        if normalized in {"0", "false", "no", "off"}:
-            return False
-        raise ValueError(f"{name} must be a boolean value.")
 
     @property
     def connection_url(self) -> URL:
@@ -102,9 +52,7 @@ class DatabaseSettings:
             return url
 
         if not all((self.db_server_name, self.db_name, self.db_user)):
-            raise ValueError(
-                "Set DB_SERVER_NAME, DB_NAME, and DB_USER when USE_LOCAL_DB is false and DATABASE_URL is empty."
-            )
+            raise ValueError("Set DB_SERVER_NAME, DB_NAME, and DB_USER when DATABASE_URL is empty.")
         return URL.create(
             "postgresql+psycopg2",
             username=self.db_user,
@@ -175,8 +123,26 @@ class Database:
             cparams["password"] = access_token.token
 
     def create_tables(self) -> None:
-        """Create any missing tables from the registered database models."""
-        Base.metadata.create_all(self.engine)
+        """Apply database migrations through the latest revision."""
+        self.upgrade_database()
+
+    def upgrade_database(self, revision: str = "head") -> None:
+        """Upgrade this database to the requested Alembic revision.
+
+        Parameters
+        ----------
+        revision : str, default="head"
+            Alembic revision identifier to upgrade to.
+        """
+        from alembic.command import upgrade
+        from alembic.config import Config
+
+        config = Config()
+        migration_path = Path(__file__).parent / "migrations"
+        config.set_main_option("script_location", str(migration_path).replace("%", "%%"))
+        with self.engine.begin() as connection:
+            config.attributes["connection"] = connection
+            upgrade(config, revision)
 
     @contextmanager
     def get_session(self) -> Iterator[Session]:
@@ -222,19 +188,23 @@ class Database:
             return list(session.scalars(statement).all())
 
 
-load_dotenv()
-db_settings = DatabaseSettings.from_environment()
+db_settings = DatabaseSettings()
 database = Database(db_settings)
 
-USE_LOCAL_DB = db_settings.use_local_db
-LOCAL_DB_FILE = db_settings.local_db_file if USE_LOCAL_DB else None
+USE_LOCAL_DB = constants.USE_LOCAL_DB
+LOCAL_DB_FILE = constants.LOCAL_DB_FILE if USE_LOCAL_DB else None
 engine = database.engine
 SessionLocal = database.session_factory
 
 
 def create_tables() -> None:
-    """Create any missing database tables."""
+    """Apply database migrations through the latest revision."""
     database.create_tables()
+
+
+def upgrade_database(revision: str = "head") -> None:
+    """Upgrade the configured database to the requested Alembic revision."""
+    database.upgrade_database(revision)
 
 
 @contextmanager

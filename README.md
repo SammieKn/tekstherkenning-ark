@@ -46,22 +46,39 @@ if omitted, it defaults to `data/tekstherkenning_ark.sqlite3`.
 For an external database, set `USE_LOCAL_DB=false` and either provide a SQLAlchemy
 `DATABASE_URL`, or configure PostgreSQL with `DB_SERVER_NAME`, `DB_NAME`, and `DB_USER`.
 When using the PostgreSQL settings, `DB_PASSWORD` may be left blank to authenticate with
-Azure identity. See `.env.example` for the available settings.
+Azure identity. The same settings select the target database for Alembic commands. See
+`.env.example` for the available settings.
 
-Create missing tables and use the database helpers as follows:
+Initialize or upgrade the selected database schema with:
+
+```powershell
+uv run alembic upgrade head
+```
+
+Generate a migration after changing the ORM models with:
+
+```powershell
+uv run alembic revision --autogenerate -m "describe schema change"
+```
+
+Review generated migrations before applying them. Existing databases created before Alembic
+was introduced must be stamped with `uv run alembic stamp head` only after confirming their
+schema matches the initial migration.
+
+Use the database helpers as follows:
 
 ```python
-from tekstherkenning_ark.db import create_tables, read_model, write_model
+from tekstherkenning_ark.db import read_model, upgrade_database, write_model
 from tekstherkenning_ark.db_models import Rak
 
-create_tables()
+upgrade_database()
 rak = Rak(raknaam="R1", totale_lengte_m=12.5)
 saved_rak = write_model(rak)
 loaded_rak = read_model(Rak, saved_rak.id)
 ```
 
 `read_model` and `read_models` accept SQLAlchemy loader options when nested relationships
-are needed. `create_tables()` creates missing tables; it does not migrate existing schemas.
+are needed. The legacy `create_tables()` helper now applies Alembic migrations through `head`.
 
 ### Van Nomic CSV's naar Excel
 Om nomic CSV's om te zetten naar een excel met gestructuureerde tabellen en geclassificeerde constructieomschrijvingen en gebreken, draaie het `nomic_csv_to_excel` script:

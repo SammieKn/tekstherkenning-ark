@@ -5,10 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 from typing import TypeVar, Union
 
-from dotenv import load_dotenv
 from openai import (
     APIConnectionError,
     APITimeoutError,
@@ -34,8 +32,6 @@ _RAKDEEL_PROMPT_FILE = _PROMPT_DIR / "rakdeel_prompt.md"
 GEBREK_PROMPT = _GEBREK_PROMPT_FILE.read_text(encoding="utf-8")
 RAKDEEL_PROMPT = _RAKDEEL_PROMPT_FILE.read_text(encoding="utf-8")
 
-load_dotenv()
-
 
 def create_azure_client() -> AzureOpenAI:
     """Create an Azure OpenAI client for uncached model requests.
@@ -45,10 +41,18 @@ def create_azure_client() -> AzureOpenAI:
     AzureOpenAI
         Configured client for uncached model requests.
     """
+    required_settings = {
+        "AZURE_OPENAI_KEY": constants.AZURE_OPENAI_KEY,
+        "AZURE_OPENAI_ENDPOINT": constants.AZURE_OPENAI_ENDPOINT,
+        "AZURE_OPENAI_API_VERSION": constants.AZURE_OPENAI_API_VERSION,
+    }
+    missing_settings = [name for name, value in required_settings.items() if not value]
+    if missing_settings:
+        raise ValueError(f"Set the required Azure OpenAI settings: {', '.join(missing_settings)}.")
     return AzureOpenAI(
-        api_key=os.environ["AZURE_OPENAI_KEY"],
-        azure_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"],
-        api_version=os.environ["AZURE_OPENAI_API_VERSION"],
+        api_key=constants.AZURE_OPENAI_KEY,
+        azure_endpoint=constants.AZURE_OPENAI_ENDPOINT,
+        api_version=constants.AZURE_OPENAI_API_VERSION,
     )
 
 
@@ -145,6 +149,8 @@ def extract_model_from_text(
     else:
         logger.info(f"Classifying description into {response_name} via LLM...")
 
+        if not constants.AZURE_MODEL_NAME:
+            raise ValueError("Set AZURE_MODEL_NAME before making an Azure OpenAI request.")
         created_client = client is None
         active_client = client if client is not None else create_azure_client()
         input_messages = [
@@ -156,7 +162,7 @@ def extract_model_from_text(
             while True:
                 try:
                     response = active_client.responses.parse(
-                        model=os.environ["AZURE_MODEL_NAME"],
+                        model=constants.AZURE_MODEL_NAME,
                         input=input_messages.copy(),
                         text_format=response_format,
                     )
