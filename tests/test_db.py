@@ -3,11 +3,10 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlalchemy.orm import selectinload
 
 import tekstherkenning_ark.db as db_module
 from tekstherkenning_ark.db import Database, DatabaseSettings
-from tekstherkenning_ark.db_models import NomicRecord, Rak
+from tekstherkenning_ark.db_models import Base, Rak
 
 
 def test_local_sqlite_settings_resolve_paths(tmp_path: Path) -> None:
@@ -54,22 +53,21 @@ def test_database_creates_sqlite_tables_and_reads_written_models(
     settings = DatabaseSettings(local_db_file=database_file)
     database = Database(settings)
     monkeypatch.setattr(db_module, "database", database)
-    db_module.create_tables()
+    Base.metadata.create_all(database.engine)
 
     saved_rak = db_module.write_model(
         Rak(
             raknaam="R1",
-            totale_lengte_m=12.5,
-            nomic_document=[NomicRecord(category="document", data={"document_id": "doc-1"})],
+            totale_lengte_m="12.5",
         )
     )
 
     assert database_file.is_file()
     assert saved_rak.id is not None
-    loaded_rak = db_module.read_model(Rak, saved_rak.id, options=(selectinload(Rak.nomic_document),))
+    loaded_rak = db_module.read_model(Rak, saved_rak.id)
     assert loaded_rak is not None
     assert loaded_rak.raknaam == "R1"
-    assert loaded_rak.nomic_document[0].data == {"document_id": "doc-1"}
+    assert loaded_rak.totale_lengte_m == "12.5"
     assert len(db_module.read_models(Rak)) == 1
 
     with db_module.get_session() as session:

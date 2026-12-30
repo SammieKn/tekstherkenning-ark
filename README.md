@@ -49,46 +49,22 @@ When using the PostgreSQL settings, `DB_PASSWORD` may be left blank to authentic
 Azure identity. The same settings select the target database for Alembic commands. See
 `.env.example` for the available settings.
 
-Initialize or upgrade the selected database schema with:
+The SQLAlchemy schemas mirror the declared scalar fields in `models_new`. They use
+independent tables without relationships or foreign keys. Mixed scalar and enum values
+are stored as plain strings, so their original types cannot always be recovered. An
+unexpected value can be stored in `onverwachte_resultaten` with its table, row ID and
+column; the affected value is intended to be represented by `ERR`. Its `waarde` column
+supports JSON-compatible values only. Conversion to and from Pydantic models, including
+creating these error records, is not implemented yet.
 
-```powershell
-uv run alembic upgrade head
-```
+The schemas currently omit Rak's collections, a defect's `gebreksomschrijving`, and
+undeclared extra fields. In particular, the Nomic document, summary and change collections
+share a table and their originating collection is not retained. These omissions prevent
+complete Pydantic round trips.
 
-Generate a migration after changing the ORM models with:
-
-```powershell
-uv run alembic revision --autogenerate -m "describe schema change"
-```
-
-Review generated migrations before applying them. Do not stamp an existing database as
-current unless its schema has been verified against the current models.
-
-The flattened schema replaces the previous inherited tables. Its migration refuses to run
-when the existing database contains data; back up the data and configure a new database
-before upgrading. Defect descriptions and condition assessments are not yet linked to
-their owners; classified defect tables reference their source descriptions directly.
-
-Use the database helpers as follows:
-
-```python
-from tekstherkenning_ark.db import read_model, upgrade_database, write_model
-from tekstherkenning_ark.db_models import Rak
-
-upgrade_database()
-rak = Rak(raknaam="R1", totale_lengte_m=12.5)
-saved_rak = write_model(rak)
-loaded_rak = read_model(Rak, saved_rak.id)
-```
-
-`read_model` and `read_models` accept SQLAlchemy loader options when nested relationships
-are needed. The legacy `create_tables()` helper now applies Alembic migrations through `head`.
-
-CSV-backed database models provide `from_nomic_row(row)` and `from_nomic_df(frame)`.
-For example, `Paal.from_nomic_df(artifact.to_dataframe())` creates one ORM object per row.
-The objects are not persisted and foreign keys are not assigned; source identifiers and
-other unmapped columns remain in `extra_data`. Invalid field values raise an error.
-`NomicRecord` is not covered by these constructors.
+**The existing migrations are not synchronized with these schemas.** Do not apply them
+or use `create_tables()` or `upgrade_database()` for the new schema until migrations have
+been reset. The database helpers currently read and write SQLAlchemy objects only.
 
 ### Van Nomic CSV's naar Excel
 Om nomic CSV's om te zetten naar een excel met gestructuureerde tabellen en geclassificeerde constructieomschrijvingen en gebreken, draaie het `nomic_csv_to_excel` script:

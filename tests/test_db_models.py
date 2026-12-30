@@ -1,108 +1,108 @@
-"""Tests for independent database models and their relationships."""
+"""Tests for the flat SQLAlchemy schemas."""
+
+from typing import get_args
 
 import pytest
-from sqlalchemy import create_engine, inspect
-from sqlalchemy.orm import Session, configure_mappers, selectinload
+from sqlalchemy import Text, create_engine, inspect
+from sqlalchemy.orm import Session, configure_mappers
 
-from tekstherkenning_ark.db_models import (
-    Base,
-    Bovenbouw,
-    BuikInWand,
-    Gebrek,
-    GebrekOmschrijving,
-    GrondVoerendGat,
-    LokaalVerdwenenMetselwerk,
-    NomicRecord,
-    OnbekendGebrek,
-    Onderbouw,
-    OnderloopsheidschermBeschadigd,
-    Rak,
-    Rakdeel,
-    Scheefstand,
-    Scheur,
-    ScheurHout,
-    ScheurMetselwerk,
-    ToestandOnderdeel,
-    VloerBeschadigd,
-)
-from tekstherkenning_ark.enums import MateriaalBovenbouw, MateriaalFundering, MateriaalOnderbouw
+from tekstherkenning_ark import db_models, models_new
+from tekstherkenning_ark.db_models import Base, OnverwachtResultaat, RakdeelInfo, Scheur
 
-DEFECT_TYPES = (
-    Gebrek,
-    BuikInWand,
-    GrondVoerendGat,
-    LokaalVerdwenenMetselwerk,
-    OnbekendGebrek,
-    OnderloopsheidschermBeschadigd,
-    Scheefstand,
-    Scheur,
-    ScheurHout,
-    ScheurMetselwerk,
-    VloerBeschadigd,
-)
+MODEL_NAMES = [name for name in db_models.__all__ if name != "Base"]
+RAK_COLLECTIONS = {
+    "boorweerstandsmetingen",
+    "bovenbouwen",
+    "gebreken",
+    "gebreksomschrijvingen",
+    "houtmonsters",
+    "kespen",
+    "nomic_document",
+    "nomic_samenvattingen",
+    "nomic_wijzigingen",
+    "onderbouwen",
+    "onderloopsheidschermen",
+    "onverwachte_resultaten",
+    "palen",
+    "rakdeel_infos",
+    "rakdelen",
+    "toestand_onderdelen",
+    "vloeren",
+}
 
 
-def test_database_models_are_independent_and_keep_explicit_relationships() -> None:
-    """Concrete models use separate tables; every defect references its description."""
+def test_all_pydantic_record_types_have_database_models() -> None:
+    """Provide an ORM table for each supported concrete Pydantic record."""
+    assert set(MODEL_NAMES) == set(models_new.__all__) - {"Gebrek", "GebrekVariant"}
+
+
+@pytest.mark.parametrize("name", MODEL_NAMES)
+def test_columns_match_declared_pydantic_fields(name: str) -> None:
+    """Keep scalar fields in sync with their Pydantic counterparts."""
+    model = getattr(models_new, name)
+    mapper = inspect(getattr(db_models, name))
+    omitted = RAK_COLLECTIONS if name == "Rak" else set()
+    if issubclass(model, models_new.Gebrek):
+        omitted = {"gebreksomschrijving"}
+    extra = {"table_name", "row_id", "column_name"} if name == "OnverwachtResultaat" else set()
+
+    assert set(mapper.columns.keys()) == (set(model.model_fields) - omitted) | extra | {"id"}
+    for field_name, field in model.model_fields.items():
+        if field_name in omitted:
+            continue
+        alternatives = set(get_args(field.annotation)) - {type(None)}
+        if len(alternatives) > 1:
+            assert isinstance(mapper.columns[field_name].type, Text), f"{name}.{field_name}"
+        if field.default is None:
+            assert mapper.columns[field_name].nullable, f"{name}.{field_name}"
+
+
+def test_tables_have_no_relationships_foreign_keys_or_polymorphism() -> None:
+    """All database records use independent tables."""
     configure_mappers()
     for mapper in Base.registry.mappers:
         assert mapper.inherits is None
         assert mapper.polymorphic_identity is None
-    for defect_type in DEFECT_TYPES:
-        foreign_keys = inspect(defect_type).columns["omschrijving_id"].foreign_keys
-        assert {fk.target_fullname for fk in foreign_keys} == {"gebrek_omschrijvingen.id"}
-    assert inspect(Rak).relationships["rakdelen"].mapper.class_ is Rakdeel
-    assert inspect(Rakdeel).relationships["onderbouw"].mapper.class_ is Onderbouw
-    assert "owner_id" not in inspect(GebrekOmschrijving).columns
-    assert "owner_id" not in inspect(ToestandOnderdeel).columns
+        assert not mapper.relationships
+        assert not mapper.local_table.foreign_keys
+        assert not hasattr(mapper.class_, "from_nomic_df")
+        assert not hasattr(mapper.class_, "from_nomic_row")
 
 
-def test_nested_orm_objects_round_trip() -> None:
-    """Persist the relationships that remain independent of deferred ownership."""
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
-    rak = Rak(
-        raknaam="R1",
-        totale_lengte_m=12.5,
-        extra_data={"unknown_source_column": "preserved"},
-        nomic_document=[NomicRecord(category="document", data={"document_id": "doc-1"})],
-        rakdelen=[
-            Rakdeel(
-                rakdeel_id="R1-1",
-                extracted_info={"bouwjaar": 1999},
-                bovenbouw=Bovenbouw(materiaal=MateriaalBovenbouw.METSELWERK),
-                onderbouw=Onderbouw(materiaal=MateriaalOnderbouw.HOUT, materiaal_fundering=MateriaalFundering.HOUT),
-            )
-        ],
-    )
-    with Session(engine) as session:
-        session.add(rak)
-        session.commit()
-        loaded = session.get(Rak, rak.id, options=(selectinload(Rak.rakdelen), selectinload(Rak.nomic_document)))
-        assert loaded is not None
-        assert loaded.rakdelen[0].extracted_info == {"bouwjaar": 1999}
-        assert loaded.nomic_document[0].data == {"document_id": "doc-1"}
-        assert loaded.extra_data == {"unknown_source_column": "preserved"}
-    engine.dispose()
-
-
-@pytest.mark.parametrize("defect_type", DEFECT_TYPES)
-def test_classified_defect_references_its_source_description(defect_type: type[Base]) -> None:
-    """Each concrete defect persists with a direct description foreign key."""
-    assert defect_type.__module__ == "tekstherkenning_ark.db_models.gebrek"
+def test_plain_values_and_error_details_round_trip() -> None:
+    """Store mixed values as strings and keep error details in a separate row."""
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
     with Session(engine) as session:
-        description = GebrekOmschrijving(codering="GB1", omschrijving="Schade", figuurnummer="", is_classified=True)
-        session.add(description)
+        info = RakdeelInfo(rak_id="R1", rakdeel_id="D1", bouwjaar="1998", onderloopsheidscherm="NM")
+        scheur = Scheur(rak_id="R1", rakdeel_id="D1", lengte_cm="ERR")
+        session.add_all([info, scheur])
         session.flush()
-        values = {"omschrijving_id": description.id}
-        if defect_type is Gebrek:
-            values["kind"] = "Gebrek"
-        elif defect_type is OnbekendGebrek:
-            values.update(voorstel_gebrek="Onbekend", reden_onbekend="Onbekend")
-        defect = defect_type(**values)
-        session.add(defect)
+        error = OnverwachtResultaat(
+            rak_id="R1",
+            rakdeel_id="D1",
+            table_name=Scheur.__tablename__,
+            row_id=scheur.id,
+            column_name="lengte_cm",
+            waarde={"input": "onbekend"},
+        )
+        session.add(error)
         session.commit()
-        assert session.get(defect_type, defect.id).omschrijving_id == description.id
+        session.expire_all()
+
+        loaded_info = session.get(RakdeelInfo, info.id)
+        loaded_scheur = session.get(Scheur, scheur.id)
+        loaded_error = session.get(OnverwachtResultaat, error.id)
+        assert loaded_info is not None
+        assert loaded_scheur is not None
+        assert loaded_error is not None
+        assert loaded_info.bouwjaar == "1998"
+        assert loaded_info.onderloopsheidscherm == "NM"
+        assert loaded_scheur.lengte_cm == "ERR"
+        assert (loaded_error.table_name, loaded_error.row_id, loaded_error.column_name) == (
+            "scheuren",
+            scheur.id,
+            "lengte_cm",
+        )
+        assert loaded_error.waarde == {"input": "onbekend"}
     engine.dispose()

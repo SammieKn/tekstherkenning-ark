@@ -3,7 +3,6 @@ from tekstherkenning_ark.db_models.boorweerstandsmeting import Boorweerstandsmet
 from tekstherkenning_ark.db_models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.db_models.gebrek import (
     BuikInWand,
-    Gebrek,
     GrondVoerendGat,
     LokaalVerdwenenMetselwerk,
     OnbekendGebrek,
@@ -24,6 +23,7 @@ from tekstherkenning_ark.db_models.onverwacht_resultaat import OnverwachtResulta
 from tekstherkenning_ark.db_models.paal import Paal
 from tekstherkenning_ark.db_models.rak import Rak
 from tekstherkenning_ark.db_models.rakdeel import Rakdeel
+from tekstherkenning_ark.db_models.rakdeel_info import RakdeelInfo
 from tekstherkenning_ark.db_models.toestand_onderdeel import ToestandOnderdeel
 from tekstherkenning_ark.db_models.vloer import Vloer
 
@@ -32,7 +32,6 @@ __all__ = [
     "Boorweerstandsmeting",
     "Bovenbouw",
     "BuikInWand",
-    "Gebrek",
     "GebrekOmschrijving",
     "GrondVoerendGat",
     "Houtmonster",
@@ -47,6 +46,7 @@ __all__ = [
     "Paal",
     "Rak",
     "Rakdeel",
+    "RakdeelInfo",
     "Scheefstand",
     "Scheur",
     "ScheurHout",
