@@ -1,4 +1,6 @@
-from sqlalchemy import Text
+from typing import Any
+
+from sqlalchemy import JSON, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tekstherkenning_ark.db_models.base import Base
@@ -9,8 +11,8 @@ class Rak(Base):
 
     __tablename__ = "rakken"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
-    raknaam: Mapped[str] = mapped_column(Text)
+    raknaam: Mapped[str] = mapped_column(Text, primary_key=True)
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     totale_lengte_m: Mapped[str] = mapped_column(Text)
     opmerkingen: Mapped[str] = mapped_column(Text, default="")
     aantal_rakdelen: Mapped[str | None] = mapped_column(Text)

@@ -16,7 +16,6 @@ from tekstherkenning_ark.db_models.gebrek import (
 from tekstherkenning_ark.db_models.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.db_models.houtmonster import Houtmonster
 from tekstherkenning_ark.db_models.kesp import Kesp
-from tekstherkenning_ark.db_models.nomic_record import NomicRecord
 from tekstherkenning_ark.db_models.onderbouw import Onderbouw
 from tekstherkenning_ark.db_models.onderloopsheidscherm import Onderloopsheidscherm
 from tekstherkenning_ark.db_models.onverwacht_resultaat import OnverwachtResultaat
@@ -37,7 +36,6 @@ __all__ = [
     "Houtmonster",
     "Kesp",
     "LokaalVerdwenenMetselwerk",
-    "NomicRecord",
     "OnbekendGebrek",
     "Onderbouw",
     "Onderloopsheidscherm",

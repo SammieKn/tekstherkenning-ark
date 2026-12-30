@@ -1,6 +1,7 @@
 """Tests for importing Nomic dataframe rows into flat Pydantic models."""
 
 import sys
+from collections.abc import Iterator
 from io import StringIO
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,10 @@ import pytest
 from openai import AzureOpenAI
 from pydantic import BaseModel
 
+import tekstherkenning_ark.db as db_module
 from scripts import nomic_csv_statistics
+from tekstherkenning_ark.db import Database, DatabaseSettings
+from tekstherkenning_ark.db_models import Base
 from tekstherkenning_ark.enums import AansluitingStatus, NietBeschikbaar, OnverwachtResultaatType
 from tekstherkenning_ark.models_new import (
     Boorweerstandsmeting,
@@ -151,8 +155,8 @@ def test_source_csv_columns_are_declared(model_type: type[Any], source: dict[str
 def test_auxiliary_records_declare_and_preserve_source_columns(source: dict[str, Any]) -> None:
     """Preserve document, summary, and change values as explicit NomicRecord fields."""
     assert set(source) <= set(NomicRecord.model_fields)
-    record = NomicRecord.from_nomic_df_row(pd.Series(source))
-    assert record.model_dump(exclude_none=True) == source
+    record = NomicRecord.from_nomic_df_row(pd.Series({**source, "rak_id": "RAK"}))
+    assert record.model_dump(exclude_none=True) == {**source, "rak_id": "RAK"}
 
 
 @pytest.mark.parametrize(
@@ -190,8 +194,8 @@ def test_unavailable_values_and_invalid_values_remain_distinguishable(caplog: py
     """Preserve unavailable markers separately from invalid source values."""
     frame = pd.DataFrame(
         [
-            {**PAAL_ROW, "aansluiting_status": "", "diameter_haaks": "onbekende waarde"},
-            {**PAAL_ROW, "aansluiting_status": "NM", "is_aantasting": "onduidelijk"},
+            {**PAAL_ROW, "rak_id": "TESTRAK", "aansluiting_status": "", "diameter_haaks": "onbekende waarde"},
+            {**PAAL_ROW, "rak_id": "TESTRAK", "aansluiting_status": "NM", "is_aantasting": "onduidelijk"},
         ]
     )
     first, second = Paal.from_nomic_df(frame)
@@ -210,7 +214,7 @@ def test_unavailable_values_and_invalid_values_remain_distinguishable(caplog: py
 
 def test_houtmonster_import_preserves_unavailable_and_missing_values() -> None:
     """Distinguish unavailable measurements from missing optional values."""
-    sample = Houtmonster.from_nomic_df_row(pd.Series(HOUTMONSTER_ROW))
+    sample = Houtmonster.from_nomic_df_row(pd.Series({**HOUTMONSTER_ROW, "rak_id": "TESTRAK"}))
 
     assert sample.diameter_paal_ter_hoogte_houtmonster_mm is NietBeschikbaar.NIET_MEETBAAR
     assert sample.hoogte_onder_nap_cm == -62
@@ -221,7 +225,9 @@ def test_houtmonster_import_preserves_unavailable_and_missing_values() -> None:
 
 def test_integer_conversion_preserves_precision_and_rejects_fractional_values() -> None:
     """Keep exact integer values and record invalid fractional measurements."""
-    kesp = Kesp.from_nomic_df_row(pd.Series({**KESP_ROW, "hoogte_cm": "20.5", "breedte_cm": "9007199254740993"}))
+    kesp = Kesp.from_nomic_df_row(
+        pd.Series({**KESP_ROW, "rak_id": "TESTRAK", "hoogte_cm": "20.5", "breedte_cm": "9007199254740993"})
+    )
 
     assert isinstance(kesp.hoogte_cm, OnverwachtResultaat)
     assert kesp.hoogte_cm.waarde == "20.5"
@@ -230,7 +236,9 @@ def test_integer_conversion_preserves_precision_and_rejects_fractional_values() 
 
 def test_missing_values_and_invalid_schema_are_handled_explicitly() -> None:
     """Normalize pandas missing values and reject ambiguous or missing columns."""
-    record = NomicRecord.from_nomic_df_row(pd.Series({"rakdeel_id": float("nan"), "bron": float("nan")}))
+    record = NomicRecord.from_nomic_df_row(
+        pd.Series({"rak_id": "TESTRAK", "rakdeel_id": float("nan"), "bron": float("nan")})
+    )
     assert record.rakdeel_id is None
     assert record.model_dump()["bron"] is None
 
@@ -240,7 +248,7 @@ def test_missing_values_and_invalid_schema_are_handled_explicitly() -> None:
     with pytest.raises(ValueError, match="columns must be unique"):
         Kesp.from_nomic_df_row(duplicate.iloc[0])
     with pytest.raises(KeyError, match="hoogte_cm"):
-        Kesp.from_nomic_df_row(pd.Series({"kesp_nummer": "K1"}))
+        Kesp.from_nomic_df_row(pd.Series({"rak_id": "TESTRAK", "kesp_nummer": "K1"}))
 
 
 @pytest.fixture
@@ -256,7 +264,7 @@ def nomic_run(tmp_path: Path) -> Nomic:
         ],
         "kespen.csv": [{**identifiers, **KESP_ROW}],
         "houtmonsters.csv": [{**identifiers, **HOUTMONSTER_ROW}],
-        "boorweerstandsmetingen.csv": [{**identifiers, **BOOR_ROW}],
+        "boorweerstandsmetingen.csv": [{"rakdeel_id": "Constructie A", **BOOR_ROW}],
         "gebrekomschrijvingen.csv": [
             {
                 **identifiers,
@@ -304,11 +312,19 @@ def test_rak_from_nomic_loads_all_source_artifacts(nomic_run: Nomic, tmp_path: P
     assert [item.bma_nummer for item in rak.boorweerstandsmetingen] == ["18"]
     assert [item.codering for item in rak.gebreksomschrijvingen] == ["GB1"]
     assert [item.constructie_onderdeel for item in rak.toestand_onderdelen] == ["Metselwerk"]
-    assert rak.nomic_document[0].model_dump()["rapportnummer"] == "R1"
-    assert rak.nomic_samenvattingen[0].rakdeel_id == "Constructie A"
-    assert rak.nomic_wijzigingen[0].model_dump()["veld"] == "diameter"
+    assert all(record.rak_id == "TESTRAK" for record in rak.boorweerstandsmetingen)
     assert not rak.rakdeel_infos
     assert not rak.gebreken
+
+
+def test_imported_rak_round_trips_without_nomic_context(nomic_run: Nomic, tmp_path: Path) -> None:
+    """Persist imported records, including rows whose CSV lacked a rak_id."""
+    rak = Rak.from_nomic(nomic_run)
+    database = Database(DatabaseSettings(local_db_file=tmp_path / "imported.sqlite"))
+    Base.metadata.create_all(database.engine)
+    rak.to_db(database)
+    assert Rak.from_db("TESTRAK", database) == rak
+    database.engine.dispose()
 
 
 def test_rak_from_nomic_allows_absent_optional_artifacts(nomic_run: Nomic) -> None:
@@ -320,9 +336,6 @@ def test_rak_from_nomic_allows_absent_optional_artifacts(nomic_run: Nomic) -> No
 
     assert not rak.houtmonsters
     assert not rak.boorweerstandsmetingen
-    assert not rak.nomic_document
-    assert not rak.nomic_samenvattingen
-    assert not rak.nomic_wijzigingen
     assert len(rak.palen) == 2
 
 
@@ -334,6 +347,17 @@ def test_rak_from_nomic_loads_an_empty_required_table(nomic_run: Nomic) -> None:
     rak = Rak.from_nomic(nomic_run)
     assert rak.palen == []
     assert len(rak.kespen) == 1
+
+
+def test_rak_from_nomic_rejects_conflicting_identifiers(nomic_run: Nomic) -> None:
+    """Do not associate a source row with a different rak."""
+    artifact = next(item for item in nomic_run.artifacts if item.name == "palen")
+    assert artifact.csv_path is not None
+    frame = pd.read_csv(artifact.csv_path, sep=";")
+    frame.loc[0, "rak_id"] = "OTHER"
+    frame.to_csv(artifact.csv_path, index=False, sep=";")
+    with pytest.raises(ValueError, match="Conflicting rak_id"):
+        Rak.from_nomic(nomic_run)
 
 
 @pytest.mark.parametrize(
@@ -430,13 +454,24 @@ def mock_statistics_classifier(monkeypatch: pytest.MonkeyPatch) -> Mock:
     return classifier
 
 
+@pytest.fixture
+def statistics_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Database]:
+    """Provide a migrated temporary database for the statistics script."""
+    database = Database(DatabaseSettings(use_local_db=True, local_db_file=tmp_path / "statistics.sqlite"))
+    database.upgrade_database()
+    monkeypatch.setattr(db_module, "database", database)
+    yield database
+    database.engine.dispose()
+
+
 def test_statistics_script_loads_csv_folder_and_reports_source_counts(
     nomic_run: Nomic,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     mock_statistics_classifier: Mock,
+    statistics_database: Database,
 ) -> None:
-    """Classify both source types and report their counts using the CSV raknaam."""
+    """Classify, persist and report the records using the CSV raknaam."""
     assert nomic_run.output_folder.name != "TESTRAK"
     monkeypatch.setattr(sys, "argv", ["nomic_csv_statistics.py", str(nomic_run.output_folder)])
 
@@ -453,10 +488,17 @@ def test_statistics_script_loads_csv_folder_and_reports_source_counts(
     assert "Gebreksomschrijvingen: 1" in lines
     assert "Gebreken: 1" in lines
     assert "Toestandsbepalingen: 1" in lines
+    assert "Rak opgeslagen in de database." in lines
     assert mock_statistics_classifier.call_count == 2
+    saved = Rak.from_db("TESTRAK", statistics_database)
+    assert len(saved.rakdelen) == 1
+    assert len(saved.palen) == 2
+    assert len(saved.rakdeel_infos) == 1
+    assert len(saved.gebreken) == 1
+    assert saved.gebreken[0].gebreksomschrijving is saved.gebreksomschrijvingen[0]
 
 
-@pytest.mark.usefixtures("mock_statistics_classifier")
+@pytest.mark.usefixtures("mock_statistics_classifier", "statistics_database")
 @pytest.mark.parametrize(
     "missing",
     [("houtmonsters.csv",), ("boorweerstandsmetingen.csv",), ("houtmonsters.csv", "boorweerstandsmetingen.csv")],
@@ -476,7 +518,22 @@ def test_statistics_script_reports_optional_tables_independently(
     assert f"Boorweerstandsmetingen: {0 if 'boorweerstandsmetingen.csv' in missing else 1}" in lines
 
 
-@pytest.mark.usefixtures("mock_statistics_classifier")
+@pytest.mark.usefixtures("mock_statistics_classifier", "statistics_database")
+def test_statistics_script_rejects_an_existing_rak(
+    nomic_run: Nomic, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A second import must fail instead of reporting another successful write."""
+    monkeypatch.setattr(sys, "argv", ["nomic_csv_statistics.py", str(nomic_run.output_folder)])
+    nomic_csv_statistics.main()
+    capsys.readouterr()
+
+    with pytest.raises(ValueError, match="already exists"):
+        nomic_csv_statistics.main()
+
+    assert "Rak opgeslagen in de database." not in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.usefixtures("mock_statistics_classifier", "statistics_database")
 @pytest.mark.parametrize("method", ["extract_rakdelen_info", "classify_gebreken"])
 def test_statistics_script_propagates_classification_failures(
     nomic_run: Nomic, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], method: str
@@ -488,7 +545,21 @@ def test_statistics_script_propagates_classification_failures(
     with pytest.raises(RuntimeError, match="Classification failed"):
         nomic_csv_statistics.main()
 
-    assert "Rak: TESTRAK" not in capsys.readouterr().out.splitlines()
+    assert "Rak opgeslagen in de database." not in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.usefixtures("mock_statistics_classifier")
+def test_statistics_script_propagates_database_failure(
+    nomic_run: Nomic, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Do not report success when the database write fails."""
+    monkeypatch.setattr(sys, "argv", ["nomic_csv_statistics.py", str(nomic_run.output_folder)])
+    monkeypatch.setattr(Rak, "to_db", Mock(side_effect=RuntimeError("Database write failed")))
+
+    with pytest.raises(RuntimeError, match="Database write failed"):
+        nomic_csv_statistics.main()
+
+    assert "Rak opgeslagen in de database." not in capsys.readouterr().out.splitlines()
 
 
 def test_statistics_script_reports_missing_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

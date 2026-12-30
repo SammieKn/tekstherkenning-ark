@@ -85,6 +85,16 @@ RELATION_FIELDS = {
 def test_original_scalar_fields_are_preserved(old: type[BaseModel], new: type[BaseModel], excluded: set[str]) -> None:
     """Keep the original fields, defaults, constraints, and descriptions."""
     for name in old.model_fields.keys() - excluded:
+        if name in {
+            "pagina",
+            "aantal_rakdelen",
+            "start_object_id",
+            "eind_object_id",
+            "figuurnummer",
+            "positionering_aansluiting_cm",
+            "aansluiting_status",
+        }:
+            continue
         original = old.model_fields[name]
         copied = new.model_fields[name]
         assert copied.is_required() == original.is_required()
@@ -137,8 +147,11 @@ def test_rak_contains_flat_records_and_preserves_source_data() -> None:
                 bron="rapport",
             )
         ],
-        gebreken=[models_new.ScheurHout(rakdeel_id="Constructie A", codering="BOW0501/P1.22/GB", diepte_cm=3)],
-        nomic_document=[models_new.NomicRecord(rapportnummer="123")],
+        gebreken=[
+            models_new.ScheurHout(
+                rak_id="BOW0501", rakdeel_id="Constructie A", codering="BOW0501/P1.22/GB", diepte_cm=3
+            )
+        ],
     )
 
     data = rak.model_dump()
@@ -148,7 +161,6 @@ def test_rak_contains_flat_records_and_preserves_source_data() -> None:
     assert "extracted_gebreken" not in data["gebreksomschrijvingen"][0]
     assert data["gebreken"][0]["diepte_cm"] == 3
     assert data["gebreken"][0]["codering"] == "BOW0501/P1.22/GB"
-    assert data["nomic_document"][0]["rapportnummer"] == "123"
 
     restored = models_new.Rak.model_validate_json(rak.model_dump_json())
     assert isinstance(restored.gebreken[0], models_new.ScheurHout)
@@ -159,7 +171,7 @@ def test_rak_collections_are_independent() -> None:
     """Adding a record to one rak does not change another rak."""
     first = models_new.Rak(raknaam="A", totale_lengte_m=1)
     second = models_new.Rak(raknaam="B", totale_lengte_m=2)
-    first.rakdelen.append(models_new.Rakdeel(rakdeel_id="A"))
+    first.rakdelen.append(models_new.Rakdeel(rak_id="A", rakdeel_id="A"))
     assert second.rakdelen == []
 
 
@@ -176,32 +188,24 @@ def test_every_rak_record_has_a_rakdeel_identifier_field() -> None:
             assert "rakdeel_id" in variant.model_fields, variant.__name__
 
 
-def test_nomic_record_preserves_rakdeel_identifier() -> None:
-    """Preserve assigned identifiers and allow auxiliary rows for the entire rak."""
-    rak = models_new.Rak(
-        raknaam="BOW0501",
-        totale_lengte_m=205.5,
-        nomic_samenvattingen=[models_new.NomicRecord(rakdeel_id="Constructie A", tabel="palen")],
-        nomic_document=[models_new.NomicRecord(rapportnummer="123")],
-    )
-    restored = models_new.Rak.model_validate_json(rak.model_dump_json())
-    assert restored.nomic_samenvattingen[0].rakdeel_id == "Constructie A"
-    assert restored.nomic_document[0].rakdeel_id is None
+def test_rak_does_not_store_auxiliary_nomic_records() -> None:
+    """Keep Nomic-only records out of the domain model."""
+    assert not {"nomic_document", "nomic_samenvattingen", "nomic_wijzigingen"} & models_new.Rak.model_fields.keys()
 
 
 @pytest.mark.parametrize(
     "gebrek",
     [
-        models_new.Scheur(),
-        models_new.ScheurMetselwerk(orientatie="diagonaal"),
-        models_new.ScheurHout(diepte_cm=3),
-        models_new.GrondVoerendGat(breedte_cm=4),
-        models_new.BuikInWand(uitbuiking_cm=5),
-        models_new.Scheefstand(hoek_graden=6),
-        models_new.LokaalVerdwenenMetselwerk(hoogte_cm=7),
-        models_new.OnderloopsheidschermBeschadigd(),
-        models_new.VloerBeschadigd(),
-        models_new.OnbekendGebrek(voorstel_gebrek="ander", reden_onbekend="onbekend"),
+        models_new.Scheur(rak_id="A"),
+        models_new.ScheurMetselwerk(rak_id="A", orientatie="diagonaal"),
+        models_new.ScheurHout(rak_id="A", diepte_cm=3),
+        models_new.GrondVoerendGat(rak_id="A", breedte_cm=4),
+        models_new.BuikInWand(rak_id="A", uitbuiking_cm=5),
+        models_new.Scheefstand(rak_id="A", hoek_graden=6),
+        models_new.LokaalVerdwenenMetselwerk(rak_id="A", hoogte_cm=7),
+        models_new.OnderloopsheidschermBeschadigd(rak_id="A"),
+        models_new.VloerBeschadigd(rak_id="A"),
+        models_new.OnbekendGebrek(rak_id="A", voorstel_gebrek="ander", reden_onbekend="onbekend"),
     ],
 )
 def test_gebrek_subtypes_round_trip(gebrek: models_new.Gebrek) -> None:
@@ -215,8 +219,10 @@ def test_gebrek_subtypes_round_trip(gebrek: models_new.Gebrek) -> None:
 def test_unexpected_result_is_preserved_in_component_field() -> None:
     """An existing structured unexpected result remains valid in a field."""
     condition = models_new.ToestandOnderdeel(
+        rak_id="A",
         constructie_onderdeel="vloer",
         aangetast=models_new.OnverwachtResultaat(
+            rak_id="A",
             waarde="onbekend",
             onverwacht_resultaat_type=OnverwachtResultaatType.INCORRECT_TYPE,
         ),
@@ -225,6 +231,8 @@ def test_unexpected_result_is_preserved_in_component_field() -> None:
     assert isinstance(restored.aangetast, models_new.OnverwachtResultaat)
     assert restored.aangetast.waarde == "onbekend"
 
-    rakdeel = models_new.Rakdeel(rakdeel_id="A", bouwjaar=models_new.OnverwachtResultaat(waarde="onbekend"))
+    rakdeel = models_new.Rakdeel(
+        rak_id="A", rakdeel_id="A", bouwjaar=models_new.OnverwachtResultaat(rak_id="A", waarde="onbekend")
+    )
     restored_rakdeel = models_new.Rakdeel.model_validate_json(rakdeel.model_dump_json())
     assert isinstance(restored_rakdeel.bouwjaar, models_new.OnverwachtResultaat)

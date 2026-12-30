@@ -2,8 +2,7 @@ from typing import Self
 
 import pandas as pd
 
-from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.models_new.base import NomicCsvMixin, NomicSourceModel
+from tekstherkenning_ark.models_new.base import BeschikbareTekst, NomicCsvMixin, NomicSourceModel
 from tekstherkenning_ark.models_new.nomic_csv import source_values, text
 
 
@@ -13,7 +12,7 @@ class GebrekOmschrijving(NomicCsvMixin, NomicSourceModel):
     model_pad: str | None = None
     codering: str
     omschrijving: str
-    figuurnummer: str | NietBeschikbaar
+    figuurnummer: BeschikbareTekst
 
     @classmethod
     def from_nomic_df_row(cls, row: pd.Series) -> Self:

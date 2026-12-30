@@ -1,4 +1,6 @@
-from sqlalchemy import Boolean, Text
+from typing import Any
+
+from sqlalchemy import JSON, Boolean, ForeignKey, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tekstherkenning_ark.db_models.base import Base
@@ -10,7 +12,10 @@ class Scheur(Base):
     __tablename__ = "scheuren"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    rak_id: Mapped[str | None] = mapped_column(Text)
+    rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    volgorde: Mapped[int] = mapped_column(default=0)
+    gebreksomschrijving_id: Mapped[int | None] = mapped_column(ForeignKey("gebrek_omschrijvingen.id"))
     rakdeel_id: Mapped[str | None] = mapped_column(Text)
     model_pad: Mapped[str | None] = mapped_column(Text)
     codering: Mapped[str | None] = mapped_column(Text)
@@ -28,7 +33,10 @@ class ScheurMetselwerk(Base):
     __tablename__ = "scheuren_metselwerk"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    rak_id: Mapped[str | None] = mapped_column(Text)
+    rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    volgorde: Mapped[int] = mapped_column(default=0)
+    gebreksomschrijving_id: Mapped[int | None] = mapped_column(ForeignKey("gebrek_omschrijvingen.id"))
     rakdeel_id: Mapped[str | None] = mapped_column(Text)
     model_pad: Mapped[str | None] = mapped_column(Text)
     codering: Mapped[str | None] = mapped_column(Text)
@@ -50,7 +58,10 @@ class ScheurHout(Base):
     __tablename__ = "scheuren_hout"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    rak_id: Mapped[str | None] = mapped_column(Text)
+    rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    volgorde: Mapped[int] = mapped_column(default=0)
+    gebreksomschrijving_id: Mapped[int | None] = mapped_column(ForeignKey("gebrek_omschrijvingen.id"))
     rakdeel_id: Mapped[str | None] = mapped_column(Text)
     model_pad: Mapped[str | None] = mapped_column(Text)
     codering: Mapped[str | None] = mapped_column(Text)
@@ -70,7 +81,10 @@ class GrondVoerendGat(Base):
     __tablename__ = "grond_voerende_gaten"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    rak_id: Mapped[str | None] = mapped_column(Text)
+    rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    volgorde: Mapped[int] = mapped_column(default=0)
+    gebreksomschrijving_id: Mapped[int | None] = mapped_column(ForeignKey("gebrek_omschrijvingen.id"))
     rakdeel_id: Mapped[str | None] = mapped_column(Text)
     model_pad: Mapped[str | None] = mapped_column(Text)
     codering: Mapped[str | None] = mapped_column(Text)
@@ -89,7 +103,10 @@ class BuikInWand(Base):
     __tablename__ = "buiken_in_wand"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    rak_id: Mapped[str | None] = mapped_column(Text)
+    rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    volgorde: Mapped[int] = mapped_column(default=0)
+    gebreksomschrijving_id: Mapped[int | None] = mapped_column(ForeignKey("gebrek_omschrijvingen.id"))
     rakdeel_id: Mapped[str | None] = mapped_column(Text)
     model_pad: Mapped[str | None] = mapped_column(Text)
     codering: Mapped[str | None] = mapped_column(Text)
@@ -108,7 +125,10 @@ class Scheefstand(Base):
     __tablename__ = "scheefstanden"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    rak_id: Mapped[str | None] = mapped_column(Text)
+    rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    volgorde: Mapped[int] = mapped_column(default=0)
+    gebreksomschrijving_id: Mapped[int | None] = mapped_column(ForeignKey("gebrek_omschrijvingen.id"))
     rakdeel_id: Mapped[str | None] = mapped_column(Text)
     model_pad: Mapped[str | None] = mapped_column(Text)
     codering: Mapped[str | None] = mapped_column(Text)
@@ -127,7 +147,10 @@ class LokaalVerdwenenMetselwerk(Base):
     __tablename__ = "lokaal_verdwenen_metselwerk"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    rak_id: Mapped[str | None] = mapped_column(Text)
+    rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    volgorde: Mapped[int] = mapped_column(default=0)
+    gebreksomschrijving_id: Mapped[int | None] = mapped_column(ForeignKey("gebrek_omschrijvingen.id"))
     rakdeel_id: Mapped[str | None] = mapped_column(Text)
     model_pad: Mapped[str | None] = mapped_column(Text)
     codering: Mapped[str | None] = mapped_column(Text)
@@ -146,7 +169,10 @@ class OnderloopsheidschermBeschadigd(Base):
     __tablename__ = "onderloopsheidscherm_beschadigd"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    rak_id: Mapped[str | None] = mapped_column(Text)
+    rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    volgorde: Mapped[int] = mapped_column(default=0)
+    gebreksomschrijving_id: Mapped[int | None] = mapped_column(ForeignKey("gebrek_omschrijvingen.id"))
     rakdeel_id: Mapped[str | None] = mapped_column(Text)
     model_pad: Mapped[str | None] = mapped_column(Text)
     codering: Mapped[str | None] = mapped_column(Text)
@@ -160,7 +186,10 @@ class VloerBeschadigd(Base):
     __tablename__ = "vloer_beschadigd"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    rak_id: Mapped[str | None] = mapped_column(Text)
+    rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    volgorde: Mapped[int] = mapped_column(default=0)
+    gebreksomschrijving_id: Mapped[int | None] = mapped_column(ForeignKey("gebrek_omschrijvingen.id"))
     rakdeel_id: Mapped[str | None] = mapped_column(Text)
     model_pad: Mapped[str | None] = mapped_column(Text)
     codering: Mapped[str | None] = mapped_column(Text)
@@ -174,7 +203,10 @@ class OnbekendGebrek(Base):
     __tablename__ = "onbekende_gebreken"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    rak_id: Mapped[str | None] = mapped_column(Text)
+    rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    volgorde: Mapped[int] = mapped_column(default=0)
+    gebreksomschrijving_id: Mapped[int | None] = mapped_column(ForeignKey("gebrek_omschrijvingen.id"))
     rakdeel_id: Mapped[str | None] = mapped_column(Text)
     model_pad: Mapped[str | None] = mapped_column(Text)
     codering: Mapped[str | None] = mapped_column(Text)

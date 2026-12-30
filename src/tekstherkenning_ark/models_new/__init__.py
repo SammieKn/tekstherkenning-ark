@@ -6,8 +6,8 @@ Individual records do not contain other record collections; each classified
 defect can reference its original description. Models backed by Nomic source
 tables use ``NomicCsvMixin`` to create objects from dataframes;
 ``Rak.from_nomic`` assembles source records from a Nomic run's artifacts. Rak
-can classify construction and defect descriptions. Database persistence is not
-implemented in this package.
+can classify construction and defect descriptions and read or write a rak
+through the database layer.
 """
 
 from tekstherkenning_ark.models_new.boorweerstandsmeting import Boorweerstandsmeting

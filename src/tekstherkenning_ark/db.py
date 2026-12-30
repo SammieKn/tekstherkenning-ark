@@ -160,7 +160,7 @@ class Database:
     def read_model(
         self,
         model_type: type[ModelT],
-        primary_key: int,
+        primary_key: int | str,
         options: Sequence[ORMOption] = (),
     ) -> ModelT | None:
         """Read a model by primary key.
@@ -169,7 +169,7 @@ class Database:
         ----------
         model_type : type[ModelT]
             SQLAlchemy model class to query.
-        primary_key : int
+        primary_key : int | str
             Primary-key value.
         options : Sequence[ORMOption], default=()
             Optional SQLAlchemy loader options for nested relationships.
@@ -221,7 +221,7 @@ def write_model(model: ModelT) -> ModelT:
 
 def read_model(
     model_type: type[ModelT],
-    primary_key: int,
+    primary_key: int | str,
     options: Sequence[ORMOption] = (),
 ) -> ModelT | None:
     """Read a model by primary key using the configured database."""

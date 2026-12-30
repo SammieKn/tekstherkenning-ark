@@ -49,22 +49,33 @@ When using the PostgreSQL settings, `DB_PASSWORD` may be left blank to authentic
 Azure identity. The same settings select the target database for Alembic commands. See
 `.env.example` for the available settings.
 
-The SQLAlchemy schemas mirror the declared scalar fields in `models_new`. They use
-independent tables without relationships or foreign keys. Mixed scalar and enum values
-are stored as plain strings, so their original types cannot always be recovered. An
-unexpected value can be stored in `onverwachte_resultaten` with its table, row ID and
-column; the affected value is intended to be represented by `ERR`. Its `waarde` column
-supports JSON-compatible values only. Conversion to and from Pydantic models, including
-creating these error records, is not implemented yet.
+The SQLAlchemy schemas mirror the declared fields in `models_new`. `raknaam` is the
+primary key of `rakken`, and every record has a `rak_id` referencing it; changing a
+raknaam cascades to those references. Classified defects can reference their source
+`gebreksomschrijving`. There is no foreign key from `rakdeel_info` to `rakdeel` yet.
 
-The schemas currently omit Rak's collections, a defect's `gebreksomschrijving`, and
-undeclared extra fields. In particular, the Nomic document, summary and change collections
-share a table and their originating collection is not retained. These omissions prevent
-complete Pydantic round trips.
+`Rak.to_db()` writes a new rak and all its records in one transaction; writing an existing
+raknaam raises an error. `Rak.from_db(raknaam)` reconstructs the rak and its collections.
+Both methods optionally accept a `Database` instance instead of the configured database.
+Nomic document, summary and change records are import-only and are not kept on a Rak.
 
-**The existing migrations are not synchronized with these schemas.** Do not apply them
-or use `create_tables()` or `upgrade_database()` for the new schema until migrations have
-been reset. The database helpers currently read and write SQLAlchemy objects only.
+Mixed scalar and enum values are stored as strings. Pydantic normalizes page numbers and
+rakdeel counts to integers and resolves enum markers before text; `NM` for
+`aansluiting_status` resolves to `AansluitingStatus.NIET_MEETBAAR`. Unexpected values
+are stored separately with their field location, including fields on a rak; standalone
+unexpected results are retained as well. Extra fields and unexpected values must be
+JSON-compatible, otherwise writing fails. A valid nonempty raknaam is required to store
+a rak.
+
+The migration history has been reset. It does not upgrade databases created with the
+previous revisions: back up or remove the old database before initializing a new one.
+Initialize the configured database separately with:
+
+```powershell
+uv run alembic upgrade head
+```
+
+The low-level helpers in `db` still read and write SQLAlchemy objects.
 
 ### Van Nomic CSV's naar Excel
 Om nomic CSV's om te zetten naar een excel met gestructuureerde tabellen en geclassificeerde constructieomschrijvingen en gebreken, draaie het `nomic_csv_to_excel` script:
@@ -105,18 +116,21 @@ onbekende rungegevens leeg. Deze methode leest geen CSV-rijen in de domeinmodell
 Een CSV-artifact kan worden ingelezen als DataFrame met `artifact.to_dataframe()`;
 een ontbrekend CSV-pad of bestand geeft een foutmelding.
 
-Om een rak in het nieuwe platte model in te lezen, de omschrijvingen te
-classificeren en de aantallen bronrecords en classificaties te bekijken:
+Om een rak in het nieuwe platte model in te lezen, de omschrijvingen te classificeren,
+de rak in de database op te slaan en de aantallen te bekijken:
 
-```bash
-uv run python scripts\nomic_csv_statistics.py data\nomic\csv\AMS0204
+```powershell
+uv run alembic upgrade head
+uv run python scripts\nomic_csv_statistics.py data\nomic\csv\BOW0501
 ```
 
 De mapnaam wordt gebruikt als raknaam van de Nomic-run; de weergegeven raknaam komt
 uit `rakken.csv`. Stel in `.env` `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`,
 `AZURE_OPENAI_API_VERSION` en `AZURE_MODEL_NAME` in voor classificaties die niet in de
 cache staan. Daarbij worden omschrijvingen naar Azure OpenAI verstuurd en kunnen kosten
-ontstaan. Het script gebruikt `data\.cache` en schrijft geen exportbestand.
+ontstaan. Het script gebruikt `data\.cache` en schrijft geen exportbestand. Migraties
+worden niet automatisch uitgevoerd; het script geeft een fout als een rak met dezelfde
+naam al in de database staat.
 
 In het nieuwe platte model kunnen de bronbeschrijvingen afzonderlijk worden geclassificeerd:
 

@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.models_new.base import SourceModel
+from tekstherkenning_ark.models_new.base import BeschikbareTekst, SourceModel
 from tekstherkenning_ark.models_new.gebrek_omschrijving import GebrekOmschrijving
 
 
@@ -28,12 +28,12 @@ class Scheur(Gebrek):
         ),
     )
 
-    start_object_id: str | NietBeschikbaar = Field(
+    start_object_id: BeschikbareTekst = Field(
         default=NietBeschikbaar.LEEG,
         description="ID van het beginobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld P1.12.",
     )
 
-    eind_object_id: str | NietBeschikbaar = Field(
+    eind_object_id: BeschikbareTekst = Field(
         default=NietBeschikbaar.LEEG,
         description=(
             "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
@@ -111,12 +111,12 @@ class GrondVoerendGat(Gebrek):
         description="Afstand van het startrak in meters. Zoek naar 'vanaf start rak' of een afstand in meters.",
     )
 
-    start_object_id: str | NietBeschikbaar = Field(
+    start_object_id: BeschikbareTekst = Field(
         default=NietBeschikbaar.LEEG,
         description="ID van het beginobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld P1.12.",
     )
 
-    eind_object_id: str | NietBeschikbaar = Field(
+    eind_object_id: BeschikbareTekst = Field(
         default=NietBeschikbaar.LEEG,
         description=(
             "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
@@ -155,12 +155,12 @@ class BuikInWand(Gebrek):
         description="Afstand vanaf het startrak in meters waar de buik eindigt.",
     )
 
-    start_object_id: str | NietBeschikbaar = Field(
+    start_object_id: BeschikbareTekst = Field(
         default=NietBeschikbaar.LEEG,
         description="ID van het beginobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld P1.12.",
     )
 
-    eind_object_id: str | NietBeschikbaar = Field(
+    eind_object_id: BeschikbareTekst = Field(
         default=NietBeschikbaar.LEEG,
         description=(
             "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
@@ -194,12 +194,12 @@ class Scheefstand(Gebrek):
         description="Afstand vanaf het startrak in meters waar de scheefstand eindigt.",
     )
 
-    start_object_id: str | NietBeschikbaar = Field(
+    start_object_id: BeschikbareTekst = Field(
         default=NietBeschikbaar.LEEG,
         description="ID van het beginobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld P1.12.",
     )
 
-    eind_object_id: str | NietBeschikbaar = Field(
+    eind_object_id: BeschikbareTekst = Field(
         default=NietBeschikbaar.LEEG,
         description=(
             "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "
@@ -230,12 +230,12 @@ class LokaalVerdwenenMetselwerk(Gebrek):
         description="Afstand van het startrak in meters. Zoek naar 'vanaf start rak' of een afstand in meters.",
     )
 
-    start_object_id: str | NietBeschikbaar = Field(
+    start_object_id: BeschikbareTekst = Field(
         default=NietBeschikbaar.LEEG,
         description="ID van het beginobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld P1.12.",
     )
 
-    eind_object_id: str | NietBeschikbaar = Field(
+    eind_object_id: BeschikbareTekst = Field(
         default=NietBeschikbaar.LEEG,
         description=(
             "ID van het eindobject, zoals een paal of kesp. Extraheer alleen het ID, bijvoorbeeld K2.3. "

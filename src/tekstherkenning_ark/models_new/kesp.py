@@ -1,10 +1,11 @@
+from functools import partial
 from typing import Self
 
 import pandas as pd
 
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.models_new.base import NomicCsvMixin, RakBaseModel
-from tekstherkenning_ark.models_new.nomic_csv import boolean, number, source_values, text
+from tekstherkenning_ark.models_new.nomic_csv import boolean, number, required_rak_id, source_values, text
 from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResultaat
 
 
@@ -38,24 +39,27 @@ class Kesp(NomicCsvMixin, RakBaseModel):
             The parsed kesp.
         """
         values = source_values(row)
+        rak_id = required_rak_id(values)
+        parse_number = partial(number, rak_id=rak_id)
+        parse_boolean = partial(boolean, rak_id=rak_id)
         values.update(
             kesp_nummer=text(values["kesp_nummer"]),
-            hoogte_cm=number(values["hoogte_cm"], "hoogte_cm"),
-            breedte_cm=number(values["breedte_cm"], "breedte_cm"),
-            hoek_tov_lengte_as_graden=number(
+            hoogte_cm=parse_number(values["hoogte_cm"], "hoogte_cm"),
+            breedte_cm=parse_number(values["breedte_cm"], "breedte_cm"),
+            hoek_tov_lengte_as_graden=parse_number(
                 values["hoek_tov_lengte_as_graden"], "hoek_tov_lengte_as_graden", optional=True
             ),
-            lengte_uitstekend_deel_cm=number(values["lengte_uitstekend_deel_cm"], "lengte_uitstekend_deel_cm"),
-            mate_inknijping_cm=number(values["mate_inknijping_cm"], "mate_inknijping_cm", optional=True),
-            indrukking_paal_in_kesp=boolean(
+            lengte_uitstekend_deel_cm=parse_number(values["lengte_uitstekend_deel_cm"], "lengte_uitstekend_deel_cm"),
+            mate_inknijping_cm=parse_number(values["mate_inknijping_cm"], "mate_inknijping_cm", optional=True),
+            indrukking_paal_in_kesp=parse_boolean(
                 values["indrukking_paal_in_kesp"], "indrukking_paal_in_kesp", optional=True
             ),
-            is_opsluitklos_aanwezig=boolean(
+            is_opsluitklos_aanwezig=parse_boolean(
                 values["is_opsluitklos_aanwezig"], "is_opsluitklos_aanwezig", optional=True
             ),
-            is_opsluitklos_aangetast=boolean(values["is_opsluitklos_aangetast"], "is_opsluitklos_aangetast"),
-            is_vervormd=boolean(values["is_vervormd"], "is_vervormd", optional=True),
-            is_aangetast=boolean(values["is_aangetast"], "is_aangetast", optional=True),
+            is_opsluitklos_aangetast=parse_boolean(values["is_opsluitklos_aangetast"], "is_opsluitklos_aangetast"),
+            is_vervormd=parse_boolean(values["is_vervormd"], "is_vervormd", optional=True),
+            is_aangetast=parse_boolean(values["is_aangetast"], "is_aangetast", optional=True),
             opmerkingen=text(values.get("opmerkingen")),
         )
         return cls.model_validate(values)

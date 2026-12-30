@@ -1,10 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
-from typing import Self, TypeVar
+from typing import TYPE_CHECKING, Self, TypeVar
 
 import pandas as pd
 from openai import AzureOpenAI
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from tekstherkenning_ark import constants
 from tekstherkenning_ark.logger import get_logger
@@ -22,7 +22,6 @@ from tekstherkenning_ark.models_new.gebrek_omschrijving import GebrekOmschrijvin
 from tekstherkenning_ark.models_new.houtmonster import Houtmonster
 from tekstherkenning_ark.models_new.kesp import Kesp
 from tekstherkenning_ark.models_new.nomic_csv import number, source_values, text
-from tekstherkenning_ark.models_new.nomic_record import NomicRecord
 from tekstherkenning_ark.models_new.onderbouw import Onderbouw
 from tekstherkenning_ark.models_new.onderloopsheidscherm import Onderloopsheidscherm
 from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResultaat
@@ -36,6 +35,9 @@ from tekstherkenning_ark.nomic import Nomic, NomicArtifact
 logger = get_logger(__name__)
 T = TypeVar("T", bound=NomicCsvMixin)
 
+if TYPE_CHECKING:
+    from tekstherkenning_ark.db import Database
+
 
 class Rak(NomicCsvMixin, BaseModel):
     """A rak and its flat collections of records."""
@@ -45,9 +47,9 @@ class Rak(NomicCsvMixin, BaseModel):
     raknaam: str | OnverwachtResultaat
     totale_lengte_m: float | OnverwachtResultaat
     opmerkingen: str = ""
-    aantal_rakdelen: int | float | str | None = None
+    aantal_rakdelen: int | OnverwachtResultaat | None = None
     bron: str | None = None
-    pagina: int | float | str | None = None
+    pagina: int | OnverwachtResultaat | None = None
     JSONValueopmerkingen: str | None = None
     rakdelen: list[Rakdeel] = Field(default_factory=list)
     rakdeel_infos: list[RakdeelInfo] = Field(default_factory=list)
@@ -63,9 +65,19 @@ class Rak(NomicCsvMixin, BaseModel):
     gebreken: list[GebrekVariant] = Field(default_factory=list)
     toestand_onderdelen: list[ToestandOnderdeel] = Field(default_factory=list)
     onverwachte_resultaten: list[OnverwachtResultaat] = Field(default_factory=list)
-    nomic_document: list[NomicRecord] = Field(default_factory=list)
-    nomic_samenvattingen: list[NomicRecord] = Field(default_factory=list)
-    nomic_wijzigingen: list[NomicRecord] = Field(default_factory=list)
+
+    @field_validator("aantal_rakdelen", "pagina", mode="before")
+    @classmethod
+    def parse_integer_field(cls, value: object, info: ValidationInfo) -> object:
+        """Parse optional integers and retain invalid values."""
+        if value is None or isinstance(value, OnverwachtResultaat):
+            return value
+        raknaam = info.data.get("raknaam")
+        if not isinstance(raknaam, str) or not raknaam.strip():
+            raise ValueError("A valid raknaam is required to record an invalid value")
+        if info.field_name is None:
+            raise ValueError("A field name is required to parse an integer")
+        return number(value, info.field_name, rak_id=raknaam, optional=True, allow_unavailable=False)
 
     @classmethod
     def from_nomic_df_row(cls, row: pd.Series) -> Self:
@@ -85,7 +97,11 @@ class Rak(NomicCsvMixin, BaseModel):
         values.update(
             raknaam=text(values["raknaam"]),
             totale_lengte_m=number(
-                values["totale_lengte_m"], "totale_lengte_m", integer=False, allow_unavailable=False
+                values["totale_lengte_m"],
+                "totale_lengte_m",
+                rak_id=text(values["raknaam"]),
+                integer=False,
+                allow_unavailable=False,
             ),
             opmerkingen=text(values.get("opmerkingen")),
         )
@@ -156,7 +172,7 @@ class Rak(NomicCsvMixin, BaseModel):
         if missing:
             raise ValueError(f"Missing required Nomic table artifacts: {', '.join(sorted(missing))}")
 
-        def read_table(name: str, model: type[T]) -> list[T]:
+        def read_table(name: str, model: type[T], rak_id: str | None = None) -> list[T]:
             """Load a source table through its model.
 
             Parameters
@@ -165,6 +181,8 @@ class Rak(NomicCsvMixin, BaseModel):
                 The source table filename.
             model : type[T]
                 The model used to parse the table.
+            rak_id : str | None, default=None
+                Owning rak identifier for records in the table.
 
             Returns
             -------
@@ -172,7 +190,20 @@ class Rak(NomicCsvMixin, BaseModel):
                 Source records, or an empty list for an absent optional table.
             """
             artifact = artifacts.get(name)
-            return model.from_nomic_df(artifact.to_dataframe()) if artifact is not None else []
+            if artifact is None:
+                return []
+            frame = artifact.to_dataframe()
+            if not frame.columns.is_unique:
+                raise ValueError("Nomic dataframe columns must be unique")
+            if rak_id is not None:
+                if "rak_id" in frame.columns:
+                    mismatched = (
+                        frame["rak_id"].dropna().map(lambda value: bool(str(value).strip()) and str(value) != rak_id)
+                    )
+                    if mismatched.any():
+                        raise ValueError(f"Conflicting rak_id in {name}")
+                frame["rak_id"] = rak_id
+            return model.from_nomic_df(frame)
 
         rakken = read_table(constants.RAK_CSV_FNAME, cls)
         if len(rakken) != 1:
@@ -181,17 +212,62 @@ class Rak(NomicCsvMixin, BaseModel):
         if not isinstance(rak.raknaam, str) or not rak.raknaam.strip():
             raise ValueError(f"The raknaam in {constants.RAK_CSV_FNAME} must not be empty")
 
-        rak.rakdelen = read_table(constants.RAKDEEL_CSV_FNAME, Rakdeel)
-        rak.palen = read_table(constants.PAAL_CSV_FNAME, Paal)
-        rak.kespen = read_table(constants.KESP_CSV_FNAME, Kesp)
-        rak.houtmonsters = read_table(constants.HOUTMONSTER_CSV_FNAME, Houtmonster)
-        rak.boorweerstandsmetingen = read_table(constants.BOORWEERSTANDSMETING_CSV_FNAME, Boorweerstandsmeting)
-        rak.gebreksomschrijvingen = read_table(constants.GEBREK_OMSCHRIJVING_CSV_FNAME, GebrekOmschrijving)
-        rak.toestand_onderdelen = read_table(constants.TOESTAND_ONDERDEEL_CSV_FNAME, ToestandOnderdeel)
-        rak.nomic_document = read_table(constants.NOMIC_DOCUMENT_CSV_FNAME, NomicRecord)
-        rak.nomic_samenvattingen = read_table(constants.NOMIC_SAMENVATTING_CSV_FNAME, NomicRecord)
-        rak.nomic_wijzigingen = read_table(constants.NOMIC_WIJZIGING_CSV_FNAME, NomicRecord)
+        rak.rakdelen = read_table(constants.RAKDEEL_CSV_FNAME, Rakdeel, rak.raknaam)
+        rak.palen = read_table(constants.PAAL_CSV_FNAME, Paal, rak.raknaam)
+        rak.kespen = read_table(constants.KESP_CSV_FNAME, Kesp, rak.raknaam)
+        rak.houtmonsters = read_table(constants.HOUTMONSTER_CSV_FNAME, Houtmonster, rak.raknaam)
+        rak.boorweerstandsmetingen = read_table(
+            constants.BOORWEERSTANDSMETING_CSV_FNAME, Boorweerstandsmeting, rak.raknaam
+        )
+        rak.gebreksomschrijvingen = read_table(
+            constants.GEBREK_OMSCHRIJVING_CSV_FNAME, GebrekOmschrijving, rak.raknaam
+        )
+        rak.toestand_onderdelen = read_table(constants.TOESTAND_ONDERDEEL_CSV_FNAME, ToestandOnderdeel, rak.raknaam)
         return rak
+
+    def to_db(self, database: "Database | None" = None) -> None:
+        """Store this rak and its records in one transaction.
+
+        Parameters
+        ----------
+        database : Database | None, default=None
+            Database to use; defaults to the configured database.
+
+        Raises
+        ------
+        ValueError
+            If the rak already exists or a record has a conflicting rak_id.
+        """
+        from tekstherkenning_ark.db import database as default_database
+        from tekstherkenning_ark.models_new.database import write_rak
+
+        write_rak(self, database if database is not None else default_database)
+
+    @classmethod
+    def from_db(cls, raknaam: str, database: "Database | None" = None) -> Self:
+        """Load a rak and its records from the database.
+
+        Parameters
+        ----------
+        raknaam : str
+            Primary key of the rak.
+        database : Database | None, default=None
+            Database to use; defaults to the configured database.
+
+        Returns
+        -------
+        Self
+            The reconstructed rak.
+
+        Raises
+        ------
+        LookupError
+            If the rak does not exist.
+        """
+        from tekstherkenning_ark.db import database as default_database
+        from tekstherkenning_ark.models_new.database import read_rak
+
+        return read_rak(raknaam, database if database is not None else default_database, cls)
 
     def classify_gebreken(self, client: AzureOpenAI | None = None, use_cache: bool = True) -> None:
         """Classify all defect descriptions into the flat defects collection.

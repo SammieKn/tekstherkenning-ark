@@ -1,15 +1,17 @@
 from typing import Self
 
 import pandas as pd
+from pydantic import ValidationInfo, field_validator
 
 from tekstherkenning_ark.models_new.base import NomicCsvMixin, NomicSourceModel
-from tekstherkenning_ark.models_new.nomic_csv import source_values
+from tekstherkenning_ark.models_new.nomic_csv import number, source_values
+from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResultaat
 
 
 class NomicRecord(NomicCsvMixin, NomicSourceModel):
     """An auxiliary Nomic CSV row with its original columns."""
 
-    aantal_rakdelen: int | float | str | None = None
+    aantal_rakdelen: int | OnverwachtResultaat | None = None
     aantal_wijzigingen: int | float | str | None = None
     bedrijf: str | None = None
     bron_verwacht: str | None = None
@@ -40,6 +42,14 @@ class NomicRecord(NomicCsvMixin, NomicSourceModel):
     veld: str | None = None
     versie: str | int | float | None = None
     zekerheid: str | None = None
+
+    @field_validator("aantal_rakdelen", mode="before")
+    @classmethod
+    def parse_aantal_rakdelen(cls, value: object, info: ValidationInfo) -> object:
+        """Parse the optional count and retain invalid values."""
+        if value is None or isinstance(value, OnverwachtResultaat) or "rak_id" not in info.data:
+            return value
+        return number(value, "aantal_rakdelen", rak_id=info.data["rak_id"], optional=True, allow_unavailable=False)
 
     @classmethod
     def from_nomic_df_row(cls, row: pd.Series) -> Self:

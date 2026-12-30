@@ -1,10 +1,11 @@
+from functools import partial
 from typing import Self
 
 import pandas as pd
 
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.models_new.base import NomicCsvMixin, RakBaseModel
-from tekstherkenning_ark.models_new.nomic_csv import number, source_values, text
+from tekstherkenning_ark.models_new.nomic_csv import number, required_rak_id, source_values, text
 from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResultaat
 
 
@@ -31,11 +32,12 @@ class Rakdeel(NomicCsvMixin, RakBaseModel):
             The parsed rakdeel.
         """
         values = source_values(row)
+        parse_number = partial(number, rak_id=required_rak_id(values))
         values.update(
             rakdeel_id=text(values["rakdeel_id"]),
             omschrijving=text(values["omschrijving"]),
-            bouwjaar=number(values.get("bouwjaar"), "bouwjaar", optional=True, allow_unavailable=False),
-            lengte_m_omschrijving=number(
+            bouwjaar=parse_number(values.get("bouwjaar"), "bouwjaar", optional=True, allow_unavailable=False),
+            lengte_m_omschrijving=parse_number(
                 values.get("lengte_m_omschrijving"), "lengte_m_omschrijving", integer=False, optional=True
             ),
             opmerkingen=text(values.get("opmerkingen")),

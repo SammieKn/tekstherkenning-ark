@@ -13,6 +13,8 @@ from openai.lib._pydantic import to_strict_json_schema
 from pydantic import BaseModel
 
 from tekstherkenning_ark import constants
+from tekstherkenning_ark.db import Database, DatabaseSettings
+from tekstherkenning_ark.db_models import Base
 from tekstherkenning_ark.models_new import classificatie
 from tekstherkenning_ark.models_new.gebrek import GrondVoerendGat, ScheurHout, ScheurMetselwerk
 from tekstherkenning_ark.models_new.gebrek_omschrijving import GebrekOmschrijving
@@ -39,7 +41,7 @@ def _description(text: str, *, codering: str = "GB32") -> GebrekOmschrijving:
 
 
 def test_classification_preserves_source_identity_for_duplicate_codes_and_multiple_results(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Attach the exact source to each defect, even when identifiers are duplicated."""
     first = _description("Twee gebreken.")
@@ -83,6 +85,15 @@ def test_classification_preserves_source_identity_for_duplicate_codes_and_multip
     restored = Rak.model_validate_json(rak.model_dump_json())
     assert restored.gebreken[0].gebreksomschrijving == first
     assert restored.gebreken[2].gebreksomschrijving == second
+
+    database = Database(DatabaseSettings(local_db_file=tmp_path / "classified.sqlite"))
+    Base.metadata.create_all(database.engine)
+    rak.to_db(database)
+    loaded = Rak.from_db("RAK", database)
+    assert loaded == rak
+    assert loaded.gebreken[0].gebreksomschrijving is loaded.gebreksomschrijvingen[0]
+    assert loaded.gebreken[2].gebreksomschrijving is loaded.gebreksomschrijvingen[1]
+    database.engine.dispose()
 
 
 def test_extract_rakdelen_info_preserves_order_identifiers_and_concurrency(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -128,7 +139,10 @@ def test_identical_classification_requests_do_not_overlap(monkeypatch: pytest.Mo
     rak = Rak(
         raknaam="RAK",
         totale_lengte_m=10,
-        rakdelen=[Rakdeel(rakdeel_id="A", omschrijving="Gelijk."), Rakdeel(rakdeel_id="B", omschrijving="Gelijk.")],
+        rakdelen=[
+            Rakdeel(rak_id="RAK", rakdeel_id="A", omschrijving="Gelijk."),
+            Rakdeel(rak_id="RAK", rakdeel_id="B", omschrijving="Gelijk."),
+        ],
         gebreksomschrijvingen=descriptions,
     )
     guard = Lock()
@@ -183,10 +197,10 @@ def test_classification_rejects_existing_results_without_calling_the_llm(
     """Refuse to replace an already populated result collection."""
     rak = Rak(raknaam="RAK", totale_lengte_m=10)
     if kind == "gebrek":
-        rak.gebreken = [ScheurHout()]
+        rak.gebreken = [ScheurHout(rak_id="RAK")]
         method = rak.classify_gebreken
     else:
-        rak.rakdeel_infos = [RakdeelInfo(rakdeel_id="A")]
+        rak.rakdeel_infos = [RakdeelInfo(rak_id="RAK", rakdeel_id="A")]
         method = rak.extract_rakdelen_info
     extract = Mock()
     monkeypatch.setattr(classificatie, "extract_model_from_text", extract)
@@ -202,7 +216,10 @@ def test_classification_failure_does_not_store_partial_results(monkeypatch: pyte
     rak = Rak(
         raknaam="RAK",
         totale_lengte_m=10,
-        rakdelen=[Rakdeel(rakdeel_id="A", omschrijving="Eerste"), Rakdeel(rakdeel_id="B", omschrijving="Tweede")],
+        rakdelen=[
+            Rakdeel(rak_id="RAK", rakdeel_id="A", omschrijving="Eerste"),
+            Rakdeel(rak_id="RAK", rakdeel_id="B", omschrijving="Tweede"),
+        ],
         gebreksomschrijvingen=[_description("Eerste"), _description("Tweede")],
     )
 
@@ -280,7 +297,7 @@ def test_classification_uses_the_shared_llm_helper_with_a_mock_client(
 
 def test_invalid_rakdeel_source_does_not_call_the_llm(monkeypatch: pytest.MonkeyPatch) -> None:
     """Do not classify an invalid construction description or store partial results."""
-    source = Rakdeel(rakdeel_id="A", omschrijving=OnverwachtResultaat(waarde=5))
+    source = Rakdeel(rak_id="RAK", rakdeel_id="A", omschrijving=OnverwachtResultaat(rak_id="RAK", waarde=5))
     rak = Rak(raknaam="RAK", totale_lengte_m=10, rakdelen=[source])
     extract = Mock()
     monkeypatch.setattr(classificatie, "extract_model_from_text", extract)

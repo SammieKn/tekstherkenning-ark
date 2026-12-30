@@ -1,8 +1,14 @@
 from abc import ABC, abstractmethod
-from typing import Self
+from typing import Annotated, Self
 
 import pandas as pd
-from pydantic import BaseModel, ConfigDict
+from pydantic import Field, ValidationInfo, field_validator
+
+from tekstherkenning_ark.enums import NietBeschikbaar
+from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResultaat
+from tekstherkenning_ark.models_new.source import SourceModel
+
+BeschikbareTekst = Annotated[NietBeschikbaar | str, Field(union_mode="left_to_right")]
 
 
 class NomicCsvMixin(ABC):
@@ -49,21 +55,22 @@ class NomicCsvMixin(ABC):
         return [cls.from_nomic_df_row(row) for _, row in frame.iterrows()]
 
 
-class SourceModel(BaseModel):
-    """A flat record with optional Nomic source identifiers."""
-
-    model_config = ConfigDict(extra="allow")
-
-    rak_id: str | None = None
-    rakdeel_id: str | None = None
-
-
 class NomicSourceModel(SourceModel):
     """A source record with Nomic provenance columns."""
 
     bron: str | None = None
     bron_rij: str | None = None
-    pagina: int | float | str | None = None
+    pagina: int | OnverwachtResultaat | None = None
+
+    @field_validator("pagina", mode="before")
+    @classmethod
+    def parse_pagina(cls, value: object, info: ValidationInfo) -> object:
+        """Parse a page number while preserving invalid values."""
+        if value is None or isinstance(value, OnverwachtResultaat) or "rak_id" not in info.data:
+            return value
+        from tekstherkenning_ark.models_new.nomic_csv import number
+
+        return number(value, "pagina", optional=True, allow_unavailable=False, rak_id=info.data["rak_id"])
 
 
 class RakBaseModel(NomicSourceModel):

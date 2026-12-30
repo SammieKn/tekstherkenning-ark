@@ -1,4 +1,4 @@
-"""Load and classify a flat Rak from a Nomic CSV folder and print statistics."""
+"""Load, classify and store a flat Rak from a Nomic CSV folder."""
 
 import argparse
 from pathlib import Path
@@ -8,8 +8,8 @@ from tekstherkenning_ark.nomic import Nomic
 
 
 def main() -> None:
-    """Load and classify a Rak from the supplied folder and print its statistics."""
-    parser = argparse.ArgumentParser(description="Load and classify a Rak from Nomic CSVs and print statistics.")
+    """Load, classify and store a Rak from the supplied folder and print its statistics."""
+    parser = argparse.ArgumentParser(description="Load, classify and store a Rak from Nomic CSVs.")
     parser.add_argument("csv_dir", type=Path, help="Nomic CSV directory for one rak.")
     args = parser.parse_args()
 
@@ -17,6 +17,7 @@ def main() -> None:
     rak = Rak.from_nomic(nomic)
     rak.extract_rakdelen_info()
     rak.classify_gebreken()
+    rak.to_db()
     print(f"Rak: {rak.raknaam}")
     print(f"Rakdelen: {len(rak.rakdelen)}")
     print(f"Rakdeelinfo: {len(rak.rakdeel_infos)}")
@@ -27,6 +28,7 @@ def main() -> None:
     print(f"Gebreksomschrijvingen: {len(rak.gebreksomschrijvingen)}")
     print(f"Gebreken: {len(rak.gebreken)}")
     print(f"Toestandsbepalingen: {len(rak.toestand_onderdelen)}")
+    print("Rak opgeslagen in de database.")
 
 
 if __name__ == "__main__":
