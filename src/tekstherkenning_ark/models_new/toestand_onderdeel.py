@@ -3,15 +3,16 @@ from typing import Self
 import pandas as pd
 
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.models_new.base import NomicCsvMixin, SourceModel
+from tekstherkenning_ark.models_new.base import NomicCsvMixin, NomicSourceModel
 from tekstherkenning_ark.models_new.nomic_csv import boolean, source_values, text
 from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResultaat
 
 
-class ToestandOnderdeel(NomicCsvMixin, SourceModel):
+class ToestandOnderdeel(NomicCsvMixin, NomicSourceModel):
     """A component condition record."""
 
     model_pad: str | None = None
+    onderdeel: str | None = None
     constructie_onderdeel: str
     aangetast: bool | NietBeschikbaar | OnverwachtResultaat
 

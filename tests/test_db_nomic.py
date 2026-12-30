@@ -23,7 +23,7 @@ from tekstherkenning_ark.db_models import (
     ToestandOnderdeel,
 )
 from tekstherkenning_ark.enums import AansluitingStatus, MateriaalBovenbouw, MateriaalOnderbouw, NietBeschikbaar
-from tekstherkenning_ark.models.nomic import Nomic
+from tekstherkenning_ark.nomic import Nomic
 
 PAAL_ROW = {
     "rak_id": "TESTRAK",

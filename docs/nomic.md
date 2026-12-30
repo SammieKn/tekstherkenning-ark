@@ -1,8 +1,9 @@
 # Nomic-workflows draaien
 
-Het model [`Nomic`](../src/tekstherkenning_ark/models/nomic.py) draait workflow **ARK WF1 – Extract duikrapport**
+Het model [`Nomic`](../src/tekstherkenning_ark/nomic.py) draait workflow **ARK WF1 – Extract duikrapport**
 op een rapport dat al in het Nomic-project staat. Het downloadt alle tabellen als CSV en slaat de metadata van de
 run op. Het inlezen van deze CSV's in de overige datamodellen valt buiten dit model.
+Het eerdere importpad `tekstherkenning_ark.models.nomic` blijft beschikbaar voor compatibiliteit.
 
 ## Configuratie
 
@@ -21,7 +22,7 @@ Zet de volgende variabelen in `.env` (zie `.env.example`):
 ```python
 import asyncio
 
-from tekstherkenning_ark.models import Nomic
+from tekstherkenning_ark.nomic import Nomic
 
 nomic = asyncio.run(Nomic.from_parsed_pdf("HEG0801_Houtmonstername&VisueleInspectie_V1.1_20220311.pdf"))
 print(nomic.csv_paths, nomic.total_cost_usd, nomic.platform_link)

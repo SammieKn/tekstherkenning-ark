@@ -58,7 +58,15 @@ class SourceModel(BaseModel):
     rakdeel_id: str | None = None
 
 
-class RakBaseModel(SourceModel):
+class NomicSourceModel(SourceModel):
+    """A source record with Nomic provenance columns."""
+
+    bron: str | None = None
+    bron_rij: str | None = None
+    pagina: int | float | str | None = None
+
+
+class RakBaseModel(NomicSourceModel):
     """A source record with remarks."""
 
     opmerkingen: str = ""

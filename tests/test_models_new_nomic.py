@@ -8,10 +8,11 @@ from unittest.mock import Mock
 
 import pandas as pd
 import pytest
+from openai import AzureOpenAI
+from pydantic import BaseModel
 
 from scripts import nomic_csv_statistics
 from tekstherkenning_ark.enums import AansluitingStatus, NietBeschikbaar, OnverwachtResultaatType
-from tekstherkenning_ark.models.nomic import Nomic, NomicArtifact
 from tekstherkenning_ark.models_new import (
     Boorweerstandsmeting,
     Bovenbouw,
@@ -29,8 +30,10 @@ from tekstherkenning_ark.models_new import (
     Scheur,
     ToestandOnderdeel,
     Vloer,
+    classificatie,
 )
 from tekstherkenning_ark.models_new.base import NomicCsvMixin
+from tekstherkenning_ark.nomic import Nomic, NomicArtifact
 
 PAAL_ROW = {
     "paal_nummer": "P1.1",
@@ -127,6 +130,29 @@ def test_source_models_import_rows_and_dataframes(
         assert record.bron_extra == "bron"
         assert model_type.model_validate_json(record.model_dump_json()) == record
     assert model_type.from_nomic_df(frame.iloc[:0]) == []
+
+
+@pytest.mark.parametrize(("model_type", "source"), [(model, source) for model, source, _, _ in CASES])
+def test_source_csv_columns_are_declared(model_type: type[Any], source: dict[str, Any]) -> None:
+    """Expose source columns as declared fields rather than only allowing extras."""
+    assert set(source) <= set(model_type.model_fields)
+    if model_type is not Rak:
+        assert {"rak_id", "rakdeel_id", "bron", "bron_rij", "pagina"} <= set(model_type.model_fields)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"raknaam": "RAK", "rapportnummer": "R1", "totale_lengte_m": 42.5, "aantal_rakdelen": 2},
+        {"tabel": "palen", "rijen_gevonden": 2, "rijen_verwacht": "onbekend", "status": "ok"},
+        {"tabel": "palen", "veld": "diameter", "origineel": 150, "nieuw": 200, "bron": "rapport", "pagina": 1},
+    ],
+)
+def test_auxiliary_records_declare_and_preserve_source_columns(source: dict[str, Any]) -> None:
+    """Preserve document, summary, and change values as explicit NomicRecord fields."""
+    assert set(source) <= set(NomicRecord.model_fields)
+    record = NomicRecord.from_nomic_df_row(pd.Series(source))
+    assert record.model_dump(exclude_none=True) == source
 
 
 @pytest.mark.parametrize(
@@ -378,10 +404,39 @@ def test_rak_from_nomic_warns_about_unknown_tables(nomic_run: Nomic, caplog: pyt
     assert "onbekend" in caplog.text
 
 
+@pytest.fixture
+def mock_statistics_classifier(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Mock structured LLM responses for the statistics script."""
+
+    def extract(
+        response_model: type[BaseModel],
+        system_prompt: str,
+        omschrijving: str,
+        client: AzureOpenAI | None,
+        use_cache: bool,
+    ) -> BaseModel:
+        assert client is None and use_cache
+        if response_model.__name__ == "RakdeelInfo":
+            assert system_prompt == classificatie.RAKDEEL_PROMPT
+            assert omschrijving == "Houten constructie"
+            return response_model.model_validate({"bouwjaar": 1900})
+        assert response_model.__name__ == "GebrekClassificatie"
+        assert system_prompt == classificatie.GEBREK_PROMPT
+        assert omschrijving == "Codering: GB1\nOmschrijving: Scheur"
+        return response_model.model_validate({"items": [{"kind": "ScheurHout", "diepte_cm": 3}]})
+
+    classifier = Mock(side_effect=extract)
+    monkeypatch.setattr(classificatie, "extract_model_from_text", classifier)
+    return classifier
+
+
 def test_statistics_script_loads_csv_folder_and_reports_source_counts(
-    nomic_run: Nomic, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    nomic_run: Nomic,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mock_statistics_classifier: Mock,
 ) -> None:
-    """Report source counts using the CSV raknaam rather than the folder name."""
+    """Classify both source types and report their counts using the CSV raknaam."""
     assert nomic_run.output_folder.name != "TESTRAK"
     monkeypatch.setattr(sys, "argv", ["nomic_csv_statistics.py", str(nomic_run.output_folder)])
 
@@ -390,14 +445,18 @@ def test_statistics_script_loads_csv_folder_and_reports_source_counts(
     lines = capsys.readouterr().out.splitlines()
     assert "Rak: TESTRAK" in lines
     assert "Rakdelen: 1" in lines
+    assert "Rakdeelinfo: 1" in lines
     assert "Palen: 2" in lines
     assert "Kespen: 1" in lines
     assert "Houtmonsters: 1" in lines
     assert "Boorweerstandsmetingen: 1" in lines
     assert "Gebreksomschrijvingen: 1" in lines
+    assert "Gebreken: 1" in lines
     assert "Toestandsbepalingen: 1" in lines
+    assert mock_statistics_classifier.call_count == 2
 
 
+@pytest.mark.usefixtures("mock_statistics_classifier")
 @pytest.mark.parametrize(
     "missing",
     [("houtmonsters.csv",), ("boorweerstandsmetingen.csv",), ("houtmonsters.csv", "boorweerstandsmetingen.csv")],
@@ -415,6 +474,21 @@ def test_statistics_script_reports_optional_tables_independently(
     lines = capsys.readouterr().out.splitlines()
     assert f"Houtmonsters: {0 if 'houtmonsters.csv' in missing else 1}" in lines
     assert f"Boorweerstandsmetingen: {0 if 'boorweerstandsmetingen.csv' in missing else 1}" in lines
+
+
+@pytest.mark.usefixtures("mock_statistics_classifier")
+@pytest.mark.parametrize("method", ["extract_rakdelen_info", "classify_gebreken"])
+def test_statistics_script_propagates_classification_failures(
+    nomic_run: Nomic, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], method: str
+) -> None:
+    """Do not print successful statistics when either classification step fails."""
+    monkeypatch.setattr(sys, "argv", ["nomic_csv_statistics.py", str(nomic_run.output_folder)])
+    monkeypatch.setattr(Rak, method, Mock(side_effect=RuntimeError("Classification failed")))
+
+    with pytest.raises(RuntimeError, match="Classification failed"):
+        nomic_csv_statistics.main()
+
+    assert "Rak: TESTRAK" not in capsys.readouterr().out.splitlines()
 
 
 def test_statistics_script_reports_missing_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

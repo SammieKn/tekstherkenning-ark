@@ -23,13 +23,13 @@ from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import Gebrek, OnbekendGebrek, Scheur, ScheurHout, VloerBeschadigd
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
-from tekstherkenning_ark.models.nomic import Nomic, _unique_csv_name
 from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.paal import Paal
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rakdeel import Rakdeel
 from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
+from tekstherkenning_ark.nomic import Nomic, _unique_csv_name
 
 
 def test_resolve_paths_from_rak_code_uses_nomic_directories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

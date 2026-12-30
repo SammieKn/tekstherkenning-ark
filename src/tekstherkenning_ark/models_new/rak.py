@@ -1,14 +1,22 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from typing import Self, TypeVar
 
 import pandas as pd
+from openai import AzureOpenAI
 from pydantic import BaseModel, ConfigDict, Field
 
 from tekstherkenning_ark import constants
 from tekstherkenning_ark.logger import get_logger
-from tekstherkenning_ark.models.nomic import Nomic, NomicArtifact
 from tekstherkenning_ark.models_new.base import NomicCsvMixin
 from tekstherkenning_ark.models_new.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models_new.bovenbouw import Bovenbouw
+from tekstherkenning_ark.models_new.classificatie import (
+    _response_model,
+    build_gebrek_collection,
+    classify_gebreksomschrijving,
+    classify_rakdeel,
+)
 from tekstherkenning_ark.models_new.gebrek import GebrekVariant
 from tekstherkenning_ark.models_new.gebrek_omschrijving import GebrekOmschrijving
 from tekstherkenning_ark.models_new.houtmonster import Houtmonster
@@ -23,6 +31,7 @@ from tekstherkenning_ark.models_new.rakdeel import Rakdeel
 from tekstherkenning_ark.models_new.rakdeel_info import RakdeelInfo
 from tekstherkenning_ark.models_new.toestand_onderdeel import ToestandOnderdeel
 from tekstherkenning_ark.models_new.vloer import Vloer
+from tekstherkenning_ark.nomic import Nomic, NomicArtifact
 
 logger = get_logger(__name__)
 T = TypeVar("T", bound=NomicCsvMixin)
@@ -36,6 +45,10 @@ class Rak(NomicCsvMixin, BaseModel):
     raknaam: str | OnverwachtResultaat
     totale_lengte_m: float | OnverwachtResultaat
     opmerkingen: str = ""
+    aantal_rakdelen: int | float | str | None = None
+    bron: str | None = None
+    pagina: int | float | str | None = None
+    JSONValueopmerkingen: str | None = None
     rakdelen: list[Rakdeel] = Field(default_factory=list)
     rakdeel_infos: list[RakdeelInfo] = Field(default_factory=list)
     bovenbouwen: list[Bovenbouw] = Field(default_factory=list)
@@ -179,3 +192,80 @@ class Rak(NomicCsvMixin, BaseModel):
         rak.nomic_samenvattingen = read_table(constants.NOMIC_SAMENVATTING_CSV_FNAME, NomicRecord)
         rak.nomic_wijzigingen = read_table(constants.NOMIC_WIJZIGING_CSV_FNAME, NomicRecord)
         return rak
+
+    def classify_gebreken(self, client: AzureOpenAI | None = None, use_cache: bool = True) -> None:
+        """Classify all defect descriptions into the flat defects collection.
+
+        Parameters
+        ----------
+        client : AzureOpenAI | None, default=None
+            Optional client shared by the classification requests.
+        use_cache : bool, default=True
+            Whether to reuse cached classifications.
+
+        Raises
+        ------
+        ValueError
+            If the defects collection is not empty or defect types do not match.
+
+        Notes
+        -----
+        Results are assigned only after every description was classified.
+        A description with no defects produces no result record.
+        """
+        if self.gebreken:
+            raise ValueError("Cannot classify gebreken while the gebreken collection is not empty")
+        response_model = build_gebrek_collection()
+        # Identical requests share a cache file and must not read it while another worker writes it.
+        locks = {
+            (description.codering, description.omschrijving): Lock() for description in self.gebreksomschrijvingen
+        }
+
+        def classify(description: GebrekOmschrijving) -> list[GebrekVariant]:
+            logger.info(f"Classifying gebreksomschrijving {description.codering}")
+            with locks[(description.codering, description.omschrijving)]:
+                return classify_gebreksomschrijving(description, response_model, client, use_cache)
+
+        with ThreadPoolExecutor(max_workers=constants.MAX_CONCURRENT_THREADS) as executor:
+            results = list(executor.map(classify, self.gebreksomschrijvingen))
+        self.gebreken = [gebrek for result in results for gebrek in result]
+
+    def extract_rakdelen_info(self, client: AzureOpenAI | None = None, use_cache: bool = True) -> None:
+        """Classify construction descriptions into the flat rakdeel info collection.
+
+        Parameters
+        ----------
+        client : AzureOpenAI | None, default=None
+            Optional client shared by the extraction requests.
+        use_cache : bool, default=True
+            Whether to reuse cached extractions.
+
+        Raises
+        ------
+        ValueError
+            If the info collection is not empty or a source description is invalid.
+
+        Notes
+        -----
+        Results are assigned only after every rakdeel was classified.
+        """
+        if self.rakdeel_infos:
+            raise ValueError("Cannot extract rakdeel info while the rakdeel_infos collection is not empty")
+        response_model = _response_model(RakdeelInfo, {"rak_id", "rakdeel_id"})
+        locks = {}
+        sources = []
+        for rakdeel in self.rakdelen:
+            if not isinstance(rakdeel.rakdeel_id, str) or not isinstance(rakdeel.omschrijving, str):
+                raise ValueError("Cannot classify a rakdeel with an invalid rakdeel_id or omschrijving")
+            locks[rakdeel.omschrijving] = Lock()
+            sources.append((rakdeel, rakdeel.omschrijving))
+
+        def classify(source: tuple[Rakdeel, str]) -> RakdeelInfo:
+            rakdeel, description = source
+            logger.info(f"Extracting info for rakdeel {rakdeel.rakdeel_id}")
+            with locks[description]:
+                return classify_rakdeel(rakdeel, response_model, client, use_cache)
+
+        with ThreadPoolExecutor(max_workers=constants.MAX_CONCURRENT_THREADS) as executor:
+            results = list(executor.map(classify, sources))
+        self.rakdeel_infos = results

@@ -3,11 +3,11 @@ from typing import Self
 import pandas as pd
 
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.models_new.base import NomicCsvMixin, SourceModel
+from tekstherkenning_ark.models_new.base import NomicCsvMixin, NomicSourceModel
 from tekstherkenning_ark.models_new.nomic_csv import source_values, text
 
 
-class GebrekOmschrijving(NomicCsvMixin, SourceModel):
+class GebrekOmschrijving(NomicCsvMixin, NomicSourceModel):
     """An original gebrek description."""
 
     model_pad: str | None = None

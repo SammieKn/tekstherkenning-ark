@@ -3,20 +3,36 @@
 import asyncio
 import json
 import ssl
+import subprocess
 import sys
 from pathlib import Path
 
 import httpx
 import pytest
 
-from tekstherkenning_ark.models import nomic as nomic_module
-from tekstherkenning_ark.models.nomic import Nomic, NomicArtifact, NomicWorkflowFailed
+from tekstherkenning_ark import nomic as nomic_module
+from tekstherkenning_ark.nomic import Nomic, NomicArtifact, NomicWorkflowFailed
 
 ENDPOINT = "https://test.nomic.ai"
 PROJECT_ID = "project-1"
 WF1_ID = "wf1"
 FILENAME = "HEG0801_Houtmonstername&VisueleInspectie.pdf"
 SIGNED_URL = "https://storage.example/export.csv"
+
+
+@pytest.mark.parametrize("first_import", ["tekstherkenning_ark.nomic", "tekstherkenning_ark.models.nomic"])
+def test_shared_and_legacy_nomic_imports_work_in_either_order(first_import: str) -> None:
+    """Keep Nomic and its CSV reader compatible without circular imports."""
+    code = (
+        f"import {first_import}\n"
+        "from tekstherkenning_ark.nomic import Nomic, NomicArtifact\n"
+        "from tekstherkenning_ark.models.nomic import Nomic as LegacyNomic, NomicArtifact as LegacyArtifact\n"
+        "from tekstherkenning_ark.nomic_csv import read_nomic_csv\n"
+        "from tekstherkenning_ark.models.nomic_csv import read_nomic_csv as legacy_reader\n"
+        "assert Nomic is LegacyNomic and NomicArtifact is LegacyArtifact\n"
+        "assert read_nomic_csv is legacy_reader\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, timeout=30)
 
 
 @pytest.fixture(autouse=True)

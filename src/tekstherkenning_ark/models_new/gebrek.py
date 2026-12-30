@@ -4,6 +4,7 @@ from pydantic import Field
 
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.models_new.base import SourceModel
+from tekstherkenning_ark.models_new.gebrek_omschrijving import GebrekOmschrijving
 
 
 class Gebrek(SourceModel):
@@ -11,6 +12,7 @@ class Gebrek(SourceModel):
 
     model_pad: str | None = None
     codering: str | None = None
+    gebreksomschrijving: GebrekOmschrijving | None = None
 
 
 class Scheur(Gebrek):

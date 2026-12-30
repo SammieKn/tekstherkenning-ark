@@ -36,12 +36,12 @@ from tekstherkenning_ark.export_utils import (
     write_excel_dataframes,
 )
 from tekstherkenning_ark.logger import get_logger
-from tekstherkenning_ark.models.nomic import Nomic
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 from tekstherkenning_ark.models.rakdeel import Rakdeel
 from tekstherkenning_ark.models.rakdeel_info import RakdeelInfo
 from tekstherkenning_ark.models.vloer import Vloer
+from tekstherkenning_ark.nomic import Nomic
 
 logger = get_logger(__name__)
 

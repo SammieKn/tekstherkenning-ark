@@ -129,14 +129,37 @@ onbekende rungegevens leeg. Deze methode leest geen CSV-rijen in de domeinmodell
 Een CSV-artifact kan worden ingelezen als DataFrame met `artifact.to_dataframe()`;
 een ontbrekend CSV-pad of bestand geeft een foutmelding.
 
-Voor een overzicht van de aantallen bronrecords in het nieuwe platte model:
+Om een rak in het nieuwe platte model in te lezen, de omschrijvingen te
+classificeren en de aantallen bronrecords en classificaties te bekijken:
 
 ```bash
 uv run python scripts\nomic_csv_statistics.py data\nomic\csv\AMS0204
 ```
 
 De mapnaam wordt gebruikt als raknaam van de Nomic-run; de weergegeven raknaam komt
-uit `rakken.csv`. Het script classificeert geen omschrijvingen en schrijft geen bestanden.
+uit `rakken.csv`. Stel in `.env` `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_KEY`,
+`AZURE_OPENAI_API_VERSION` en `AZURE_MODEL_NAME` in voor classificaties die niet in de
+cache staan. Daarbij worden omschrijvingen naar Azure OpenAI verstuurd en kunnen kosten
+ontstaan. Het script gebruikt `data\.cache` en schrijft geen exportbestand.
+
+In het nieuwe platte model kunnen de bronbeschrijvingen afzonderlijk worden geclassificeerd:
+
+```python
+from pathlib import Path
+from tekstherkenning_ark.nomic import Nomic
+from tekstherkenning_ark.models_new import Rak
+
+rak = Rak.from_nomic(Nomic.from_csvs(Path(r"data\nomic\csv\AMS0204")))
+rak.extract_rakdelen_info()  # vult rak.rakdeel_infos
+rak.classify_gebreken()  # vult rak.gebreken
+```
+
+Hiervoor wordt de bestaande LLM-configuratie en cache gebruikt. Elk gebrek verwijst via
+`gebreksomschrijving` naar zijn oorspronkelijke bronobject, ook wanneer coderingen
+niet uniek zijn. Een omschrijving zonder gebrek levert geen gebrekrecord op.
+Een methode geeft een fout als de bijbehorende resultatenlijst al gevuld is; maak die
+lijst expliciet leeg om opnieuw te classificeren. Bij een classificatiefout wordt de
+resultatenlijst niet gedeeltelijk gevuld.
 
 `Rak.from_nomic_csvs(csv_dir)` leest de oorspronkelijke gebrekomschrijvingen in op de
 bijbehorende onderdelen, zonder een LLM aan te roepen. De bronrijen staan in

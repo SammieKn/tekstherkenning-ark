@@ -2,10 +2,12 @@
 
 ``Rak`` owns the record collections. Each record has a ``rakdeel_id`` for its
 associated rakdeel; it may be absent for rak-wide or unassigned records.
-Individual records do not contain the other record collections. Models backed by
-Nomic source tables use ``NomicCsvMixin`` to create objects from dataframes;
-``Rak.from_nomic`` assembles source records from a Nomic run's artifacts.
-Classification and database persistence are not implemented in this package.
+Individual records do not contain other record collections; each classified
+defect can reference its original description. Models backed by Nomic source
+tables use ``NomicCsvMixin`` to create objects from dataframes;
+``Rak.from_nomic`` assembles source records from a Nomic run's artifacts. Rak
+can classify construction and defect descriptions. Database persistence is not
+implemented in this package.
 """
 
 from tekstherkenning_ark.models_new.boorweerstandsmeting import Boorweerstandsmeting
