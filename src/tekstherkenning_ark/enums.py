@@ -1,6 +1,16 @@
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import Literal
 from tekstherkenning_ark.flexibele_enum import FlexibeleEnum
+
+
+class OnverwachtResultaatType(Enum):
+    """Categories of unexpected parsed values."""
+
+    EXCEPTIE = "exceptie"
+    INCORRECT_TYPE = "incorrect_type"
+    PARSING_FOUT = "parsing_fout"
+    ONBEKEND = "onbekend"
+    ONDERLIGGENDE_DATA_INCORRECT = "onderliggende_data_incorrect"
 
 
 class TableType(StrEnum):

@@ -36,6 +36,7 @@ from tekstherkenning_ark.export_utils import (
     write_excel_dataframes,
 )
 from tekstherkenning_ark.logger import get_logger
+from tekstherkenning_ark.models.nomic import Nomic
 from tekstherkenning_ark.models.rak import Rak
 from tekstherkenning_ark.models.rak_base_model import RakBaseModel
 from tekstherkenning_ark.models.rakdeel import Rakdeel
@@ -162,7 +163,9 @@ def _get_all_rak_csv_dirs(csv_root: Path) -> list[Path]:
 def _process_and_export_rak(csv_dir: Path, output_dir: Path | None) -> Path:
     """Load, enrich, classify, and export one Rak."""
     logger.info(f"Loading Nomic CSV files from {csv_dir}")
-    rak = Rak.from_nomic_csvs(csv_dir)
+    nomic = Nomic.from_csvs(csv_dir)
+    logger.info(f"Loaded Nomic run with {len(nomic.csv_paths)} CSV files")
+    rak = Rak.from_nomic_csvs(nomic.output_folder)
     logger.info(f"Loaded Rak {rak.raknaam} with {len(rak.rakdelen)} rakdelen")
 
     logger.info("Enriching rakdelen and classifying generic defects")

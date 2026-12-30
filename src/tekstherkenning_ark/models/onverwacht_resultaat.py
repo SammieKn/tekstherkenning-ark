@@ -2,23 +2,12 @@
 Module defining the UnexpectedResult for handling unexpected results in the tekstherkenning_ark package.
 """
 
-from enum import Enum
 from typing import Any
 from pydantic import BaseModel, model_validator
+from tekstherkenning_ark.enums import OnverwachtResultaatType
 from tekstherkenning_ark.logger import get_logger
 
 logger = get_logger(__name__)
-
-
-# OnverwachtResultaat types
-class OnverwachtResultaatType(Enum):
-    """OnverwachtResultaatType enumeration."""
-
-    EXCEPTIE = "exceptie"
-    INCORRECT_TYPE = "incorrect_type"
-    PARSING_FOUT = "parsing_fout"
-    ONBEKEND = "onbekend"
-    ONDERLIGGENDE_DATA_INCORRECT = "onderliggende_data_incorrect"
 
 
 class OnverwachtResultaat(BaseModel):

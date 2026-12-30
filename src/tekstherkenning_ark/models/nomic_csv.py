@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 from typing import Literal, overload
 
@@ -52,4 +53,13 @@ def read_nomic_csv(
         raise FileNotFoundError(f"Required Nomic CSV file not found: {csv_path}")
 
     logger.info(f"Reading {csv_path}")
-    return pd.read_csv(csv_path, sep=None, engine="python", keep_default_na=False, dtype=dtype)
+    with csv_path.open(encoding="utf-8-sig", newline="") as file:
+        header = next((line for line in file if line.strip()), "")
+    try:
+        delimiter = csv.Sniffer().sniff(header).delimiter
+    except csv.Error:
+        delimiter = ","
+    # Sniffer can mistake letters or underscores in a single-column header for a delimiter.
+    if delimiter.isalnum() or delimiter == "_":
+        delimiter = ","
+    return pd.read_csv(csv_path, sep=delimiter, engine="python", keep_default_na=False, dtype=dtype)

@@ -7,7 +7,7 @@ from sqlalchemy import Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tekstherkenning_ark.db_models.base import Base, JSONValue
-from tekstherkenning_ark.models.onverwacht_resultaat import OnverwachtResultaatType
+from tekstherkenning_ark.enums import OnverwachtResultaatType
 
 
 class OnverwachtResultaat(Base):

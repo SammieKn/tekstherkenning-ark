@@ -11,6 +11,7 @@ import pytest
 from scripts.aggregate_processed_excels import aggregate_processed_excels
 from scripts.nomic_csv_to_excel import (
     _get_all_rak_csv_dirs,
+    _process_and_export_rak,
     _resolve_paths,
     export_rak_to_excel,
     main,
@@ -22,7 +23,7 @@ from tekstherkenning_ark.models.boorweerstandsmeting import Boorweerstandsmeting
 from tekstherkenning_ark.models.bovenbouw import Bovenbouw
 from tekstherkenning_ark.models.gebrek import Gebrek, OnbekendGebrek, Scheur, ScheurHout, VloerBeschadigd
 from tekstherkenning_ark.models.gebrek_omschrijving import GebrekOmschrijving
-from tekstherkenning_ark.models.nomic import _unique_csv_name
+from tekstherkenning_ark.models.nomic import Nomic, _unique_csv_name
 from tekstherkenning_ark.models.nomic_record import NomicRecord
 from tekstherkenning_ark.models.onderbouw import Onderbouw
 from tekstherkenning_ark.models.paal import Paal
@@ -110,6 +111,31 @@ def test_nomic_workflow_csvs_run_through_excel_json_and_aggregate_scripts(
     json_path = process_nomic_directory(csv_dir, tmp_path / "json")
     assert json_path.is_file()
     assert json.loads(json_path.read_text(encoding="utf-8"))["raknaam"] == "TESTRak"
+
+
+def test_process_and_export_rak_loads_csvs_through_nomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the Nomic run's CSV directory when assembling the Rak."""
+    csv_dir = tmp_path / "csv"
+    _write_nomic_workflow_csvs(csv_dir)
+    nomic = Nomic.from_csvs(csv_dir)
+    load_nomic = Mock(return_value=nomic)
+    rak = Rak(rakdelen=[], raknaam="TESTRak", totale_lengte_m=12.5)
+    load_rak = Mock(return_value=rak)
+    process = Mock()
+    export_path = tmp_path / "TESTRak.xlsx"
+    export = Mock(return_value=export_path)
+    monkeypatch.setattr(Nomic, "from_csvs", load_nomic)
+    monkeypatch.setattr(Rak, "from_nomic_csvs", load_rak)
+    monkeypatch.setattr("scripts.nomic_csv_to_excel.process_rak", process)
+    monkeypatch.setattr("scripts.nomic_csv_to_excel.export_rak_to_excel", export)
+
+    input_dir = tmp_path / "input"
+    assert _process_and_export_rak(input_dir, tmp_path) == export_path
+
+    load_nomic.assert_called_once_with(input_dir)
+    load_rak.assert_called_once_with(nomic.output_folder)
+    process.assert_called_once_with(rak)
+    export.assert_called_once_with(rak, tmp_path)
 
 
 def test_get_all_rak_csv_dirs_filters_by_name_and_sorts(tmp_path: Path) -> None:

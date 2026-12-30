@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from tekstherkenning_ark.models import nomic as nomic_module
-from tekstherkenning_ark.models.nomic import Nomic, NomicWorkflowFailed
+from tekstherkenning_ark.models.nomic import Nomic, NomicArtifact, NomicWorkflowFailed
 
 ENDPOINT = "https://test.nomic.ai"
 PROJECT_ID = "project-1"
@@ -142,12 +142,150 @@ def test_successful_run_saves_csv_and_metadata_in_expected_folder(tmp_path):
     assert nomic.output_folder.name.endswith("-WF1-HEG0801_Houtmonstern")
     assert [path.name for path in nomic.csv_paths] == ["palen.csv"]
     assert nomic.csv_paths[0].read_bytes() == b"paal_nummer;diameter\nP1;250\n"
+    assert nomic.artifacts[0].to_dataframe().to_dict(orient="records") == [{"paal_nummer": "P1", "diameter": 250}]
     metadata = json.loads((nomic.output_folder / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["agent_id"] == "agent-1"
     assert metadata["filename"] == FILENAME
     assert metadata["total_cost_usd"] == pytest.approx(1.75)
     assert metadata["messages"][0]["text"] == "Process the report"
     assert metadata["artifacts"][0]["name"] == "Palen"
+
+
+@pytest.mark.parametrize("delimiter", [",", ";"])
+def test_artifact_to_dataframe_reads_csv_using_nomic_conventions(tmp_path: Path, delimiter: str) -> None:
+    """Read comma- and semicolon-delimited CSVs, preserving empty values and quoted delimiters."""
+    csv_path = tmp_path / "palen.csv"
+    csv_path.write_text(f'naam{delimiter}waarde\n"Paal{delimiter} A"{delimiter}\nB{delimiter}42\n', encoding="utf-8")
+    artifact = NomicArtifact(id=None, name="Palen", type="TABLE", csv_path=csv_path)
+
+    frame = artifact.to_dataframe()
+
+    assert list(frame.columns) == ["naam", "waarde"]
+    assert frame.to_dict(orient="records") == [
+        {"naam": f"Paal{delimiter} A", "waarde": ""},
+        {"naam": "B", "waarde": "42"},
+    ]
+
+
+@pytest.mark.parametrize("column", ["paal_nummer", "naam"])
+def test_artifact_to_dataframe_reads_a_single_column(tmp_path: Path, column: str) -> None:
+    """Do not mistake letters in a single-column header for a separator."""
+    csv_path = tmp_path / "palen.csv"
+    csv_path.write_text(f"{column}\nP1\nP2\n", encoding="utf-8")
+    artifact = NomicArtifact(id=None, name="Palen", type="TABLE", csv_path=csv_path)
+
+    frame = artifact.to_dataframe()
+
+    assert frame.to_dict(orient="records") == [{column: "P1"}, {column: "P2"}]
+
+
+def test_artifact_to_dataframe_rejects_missing_csv_path() -> None:
+    """A non-CSV artifact cannot produce a DataFrame."""
+    artifact = NomicArtifact(id="doc-1", name="Summary", type="MARKDOWN_DOCUMENT")
+
+    with pytest.raises(ValueError, match="Summary.*no CSV path"):
+        artifact.to_dataframe()
+
+
+def test_artifact_to_dataframe_rejects_missing_csv_file(tmp_path: Path) -> None:
+    """A stale CSV path is reported rather than returning an empty DataFrame."""
+    artifact = NomicArtifact(id="table-1", name="Palen", type="TABLE", csv_path=tmp_path / "missing.csv")
+
+    with pytest.raises(FileNotFoundError, match="missing.csv"):
+        artifact.to_dataframe()
+
+
+def test_from_csvs_without_metadata_keeps_unknown_fields_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Create local artifacts without inventing run metadata."""
+    csv_dir = tmp_path / "AMS0204"
+    csv_dir.mkdir()
+    (csv_dir / "palen.csv").write_text("paal_nummer\nP1\n", encoding="utf-8")
+    (csv_dir / "rakken.csv").write_text("raknaam\nAMS0204\n", encoding="utf-8")
+
+    nomic = Nomic.from_csvs(csv_dir)
+
+    assert nomic.raknaam == "AMS0204"
+    assert nomic.output_folder == csv_dir
+    assert nomic.filename is None
+    assert nomic.file_id is None
+    assert nomic.started_at is None
+    assert nomic.status is None
+    assert [path.name for path in nomic.csv_paths] == ["palen.csv", "rakken.csv"]
+    assert all(artifact.id is None and artifact.type == "TABLE" for artifact in nomic.artifacts)
+    assert Nomic.from_csvs(csv_dir, raknaam="OTHER").raknaam == "OTHER"
+    monkeypatch.chdir(csv_dir)
+    assert Nomic.from_csvs(Path(".")).raknaam == "AMS0204"
+
+
+def test_from_csvs_loads_legacy_metadata_and_rebinds_artifacts(tmp_path: Path) -> None:
+    """Restore legacy run metadata while using only CSV paths in the supplied directory."""
+    csv_dir = tmp_path / "AMS0204"
+    csv_dir.mkdir()
+    (csv_dir / "palen.csv").write_text("paal_nummer\nP1\n", encoding="utf-8")
+    (csv_dir / "extra.csv").write_text("value\n1\n", encoding="utf-8")
+    metadata = {
+        "bestandsnaam": "report.pdf",
+        "bestand_id": "file-1",
+        "workflow_naam": "Extract",
+        "gestart_op": "2026-01-02T03:04:05",
+        "berichten": [{"type": "user", "tekst": "Extract", "aangemaakt_op": "2026-01-02T03:04:05"}],
+        "kosten": [{"model": "model-1", "kosten_usd": 1.25, "input_tokens": 10}],
+        "artifacts": [
+            {"id": "table-1", "naam": "Palen", "type": "TABLE", "csv_pad": r"C:\old\palen.csv"},
+            {"id": "schema-1", "naam": "Palen:schema", "type": "TABLE_SCHEMA", "csv_pad": None},
+        ],
+    }
+    (csv_dir / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+
+    nomic = Nomic.from_csvs(csv_dir, "OVERRIDE")
+
+    assert nomic.raknaam == "OVERRIDE"
+    assert nomic.filename == "report.pdf"
+    assert nomic.file_id == "file-1"
+    assert nomic.workflow_name == "Extract"
+    assert nomic.started_at.isoformat() == "2026-01-02T03:04:05"
+    assert nomic.prompt == "Extract"
+    assert nomic.messages[0].created_at.isoformat() == "2026-01-02T03:04:05"
+    assert nomic.total_cost_usd == 1.25
+    assert nomic.total_input_tokens == 10
+    assert nomic.artifacts[0].id == "table-1"
+    assert nomic.artifacts[1].type == "TABLE_SCHEMA"
+    assert nomic.csv_paths == [csv_dir / "palen.csv", csv_dir / "extra.csv"]
+
+
+def test_from_csvs_loads_current_metadata_after_directory_move(tmp_path: Path) -> None:
+    """Current metadata remains usable after the export directory is moved."""
+    original = run_from_parsed_pdf(create_nomic_api()[0], tmp_path)
+    relocated = tmp_path / "relocated"
+    original.output_folder.rename(relocated)
+
+    restored = Nomic.from_csvs(relocated)
+
+    assert restored.raknaam == "relocated"
+    assert restored.filename == FILENAME
+    assert restored.agent_id == original.agent_id
+    assert restored.total_cost_usd == original.total_cost_usd
+    assert restored.csv_paths == [relocated / "palen.csv"]
+    assert restored.output_folder == relocated
+
+
+def test_from_csvs_rejects_missing_or_empty_directory(tmp_path: Path) -> None:
+    """Do not return a successful-looking run without CSV input."""
+    with pytest.raises(FileNotFoundError):
+        Nomic.from_csvs(tmp_path / "missing")
+    with pytest.raises(ValueError, match="No CSV files"):
+        Nomic.from_csvs(tmp_path)
+
+
+def test_from_csvs_rejects_invalid_metadata(tmp_path: Path) -> None:
+    """Surface malformed metadata instead of silently ignoring it."""
+    (tmp_path / "palen.csv").write_text("paal_nummer\nP1\n", encoding="utf-8")
+    (tmp_path / "metadata.json").write_text("[]", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="JSON object"):
+        Nomic.from_csvs(tmp_path)
 
 
 def test_metadata_includes_model_costs_prompt_and_workflow_definition(tmp_path):

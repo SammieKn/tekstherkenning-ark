@@ -7,6 +7,7 @@ other domain models is outside this model's responsibility.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import random
 import re
@@ -15,15 +16,17 @@ import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import httpx
+import pandas as pd
 from dotenv import load_dotenv
 from pydantic import BaseModel, computed_field
 
 from tekstherkenning_ark import constants
 from tekstherkenning_ark.logger import get_logger
+from tekstherkenning_ark.models.nomic_csv import read_nomic_csv
 
 load_dotenv()
 
@@ -363,8 +366,8 @@ class NomicArtifact(BaseModel):
 
     Attributes
     ----------
-    id : str
-        Artifact ID.
+    id : str | None
+        Artifact ID, if available.
     name : str
         Artifact name.
     type : str
@@ -375,11 +378,30 @@ class NomicArtifact(BaseModel):
         Downloaded CSV path, only for tables.
     """
 
-    id: str
+    id: str | None
     name: str
     type: str
     created_at: datetime | None = None
     csv_path: Path | None = None
+
+    def to_dataframe(self) -> pd.DataFrame:
+        """Read the artifact's CSV data as a DataFrame.
+
+        Returns
+        -------
+        pandas.DataFrame
+            CSV contents, using the project's Nomic CSV parsing conventions.
+
+        Raises
+        ------
+        ValueError
+            If the artifact has no CSV path.
+        FileNotFoundError
+            If the CSV file does not exist.
+        """
+        if self.csv_path is None:
+            raise ValueError(f"Nomic artifact {self.name!r} has no CSV path")
+        return read_nomic_csv(self.csv_path)
 
 
 class Nomic(BaseModel):
@@ -389,15 +411,17 @@ class Nomic(BaseModel):
 
     Attributes
     ----------
-    filename : str
-        Report filename in Nomic.
-    file_id : str
-        Report ID in Nomic.
+    raknaam : str | None
+        Rak name, when supplied or loaded from a CSV directory.
+    filename : str | None
+        Report filename in Nomic, if available.
+    file_id : str | None
+        Report ID in Nomic, if available.
     file_path : str | None
         Report path in Nomic.
-    project_id : str
+    project_id : str | None
         Nomic project ID.
-    workflow_id : str
+    workflow_id : str | None
         Workflow ID.
     workflow_name : str | None
         Workflow name.
@@ -405,19 +429,19 @@ class Nomic(BaseModel):
         Inputs supplied to the workflow.
     workflow_version_id, workflow_version, workflow_instructions, workflow_mode, workflow_model
         Workflow definition, only available with workflow edit access.
-    agent_id : str
+    agent_id : str | None
         Nomic agent ID.
-    status : str
+    status : str | None
         Final run status.
     model : str | None
         Resolved model used for the run.
     title : str | None
         Run title in Nomic.
-    started_at : datetime
+    started_at : datetime | None
         Local time at which the run started.
     finished_at : datetime | None
         Time of the run's last update in Nomic.
-    platform_link : str
+    platform_link : str | None
         Link to the run in Nomic.
     messages : list[NomicMessage]
         Agent conversation.
@@ -429,11 +453,12 @@ class Nomic(BaseModel):
         Folder containing the CSVs and ``metadata.json``.
     """
 
-    filename: str
-    file_id: str
+    raknaam: str | None = None
+    filename: str | None
+    file_id: str | None
     file_path: str | None = None
-    project_id: str
-    workflow_id: str
+    project_id: str | None
+    workflow_id: str | None
     workflow_name: str | None = None
     workflow_inputs: dict[str, str | list[str] | None] = {}
 
@@ -443,13 +468,13 @@ class Nomic(BaseModel):
     workflow_mode: str | None = None
     workflow_model: str | None = None
 
-    agent_id: str
-    status: str
+    agent_id: str | None
+    status: str | None
     model: str | None = None
     title: str | None = None
-    started_at: datetime
+    started_at: datetime | None
     finished_at: datetime | None = None
-    platform_link: str
+    platform_link: str | None
 
     messages: list[NomicMessage] = []
     costs: list[NomicCost] = []
@@ -485,6 +510,60 @@ class Nomic(BaseModel):
     def csv_paths(self) -> list[Path]:
         """Return all downloaded CSV paths."""
         return [artifact.csv_path for artifact in self.artifacts if artifact.csv_path is not None]
+
+    @classmethod
+    def from_csvs(cls, csv_dir: Path, raknaam: str | None = None) -> Nomic:
+        """Load a Nomic run from a directory of exported CSVs.
+
+        Parameters
+        ----------
+        csv_dir : Path
+            Directory containing CSV files and optionally ``metadata.json``.
+        raknaam : str | None, optional
+            Rak name; defaults to the directory name.
+
+        Returns
+        -------
+        Nomic
+            Run metadata and local CSV artifacts. Unavailable metadata is ``None``.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the directory does not exist.
+        NotADirectoryError
+            If the path is not a directory.
+        ValueError
+            If the directory contains no CSVs or its metadata is invalid.
+        """
+        if not csv_dir.exists():
+            raise FileNotFoundError(f"Nomic CSV directory not found: {csv_dir}")
+        if not csv_dir.is_dir():
+            raise NotADirectoryError(f"Nomic CSV path is not a directory: {csv_dir}")
+        csv_paths = sorted((path for path in csv_dir.iterdir() if path.is_file() and path.suffix.lower() == ".csv"))
+        if not csv_paths:
+            raise ValueError(f"No CSV files found in {csv_dir}")
+
+        metadata_path = csv_dir / "metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else {}
+        if not isinstance(metadata, dict):
+            raise ValueError(f"Nomic metadata must be a JSON object: {metadata_path}")
+        metadata = _rename_metadata_fields(metadata, _LEGACY_NOMIC_FIELDS)
+        for field in (
+            "filename",
+            "file_id",
+            "project_id",
+            "workflow_id",
+            "agent_id",
+            "status",
+            "started_at",
+            "platform_link",
+        ):
+            metadata.setdefault(field, None)
+        metadata["raknaam"] = csv_dir.resolve().name if raknaam is None else raknaam
+        metadata["output_folder"] = csv_dir
+        metadata["artifacts"] = _local_csv_artifacts(metadata.get("artifacts", []), csv_paths)
+        return cls.model_validate(metadata)
 
     @classmethod
     async def from_parsed_pdf(
@@ -638,6 +717,68 @@ class Nomic(BaseModel):
         metadata_path.write_text(self.model_dump_json(indent=2), encoding="utf-8")
         logger.info(f"Nomic metadata saved: {metadata_path}")
         return metadata_path
+
+
+_LEGACY_NOMIC_FIELDS = {
+    "bestandsnaam": "filename",
+    "bestand_id": "file_id",
+    "bestand_pad": "file_path",
+    "workflow_naam": "workflow_name",
+    "workflow_versie_id": "workflow_version_id",
+    "workflow_versie": "workflow_version",
+    "workflow_instructies": "workflow_instructions",
+    "titel": "title",
+    "gestart_op": "started_at",
+    "afgerond_op": "finished_at",
+    "berichten": "messages",
+    "kosten": "costs",
+    "output_map": "output_folder",
+}
+
+
+def _rename_metadata_fields(values: dict[str, Any], names: dict[str, str]) -> dict[str, Any]:
+    """Translate legacy metadata keys, preferring current keys when both exist."""
+    result = values.copy()
+    for old_name, new_name in names.items():
+        if old_name in result:
+            result.setdefault(new_name, result.pop(old_name))
+    for field, aliases in (
+        ("messages", {"tekst": "text", "aangemaakt_op": "created_at"}),
+        ("costs", {"kosten_usd": "cost_usd"}),
+    ):
+        if field in result:
+            if not isinstance(result[field], list) or not all(isinstance(item, dict) for item in result[field]):
+                raise ValueError(f"Nomic metadata field '{field}' must be a list of objects")
+            result[field] = [_rename_metadata_fields(item, aliases) for item in result[field]]
+    return result
+
+
+def _local_csv_artifacts(metadata: Any, csv_paths: list[Path]) -> list[NomicArtifact]:
+    """Rebind saved artifact paths to the CSVs in the supplied directory."""
+    if not isinstance(metadata, list) or not all(isinstance(item, dict) for item in metadata):
+        raise ValueError("Nomic metadata field 'artifacts' must be a list of objects")
+    local_paths = {path.name.casefold(): path for path in csv_paths}
+    if len(local_paths) != len(csv_paths):
+        raise ValueError("CSV filenames must be unique, ignoring case")
+    artifacts = []
+    matched: set[str] = set()
+    for item in metadata:
+        values = _rename_metadata_fields(item, {"naam": "name", "aangemaakt_op": "created_at", "csv_pad": "csv_path"})
+        artifact = NomicArtifact.model_validate(values)
+        if artifact.csv_path is not None:
+            name = PurePosixPath(str(artifact.csv_path).replace("\\", "/")).name.casefold()
+            artifact.csv_path = local_paths.get(name)
+            if artifact.csv_path is None:
+                logger.warning(f"CSV referenced by Nomic metadata is missing from the supplied directory: {name}")
+            else:
+                matched.add(name)
+        artifacts.append(artifact)
+    artifacts.extend(
+        NomicArtifact(id=None, name=path.stem, type="TABLE", csv_path=path)
+        for path in csv_paths
+        if path.name.casefold() not in matched
+    )
+    return artifacts
 
 
 def _build_workflow_inputs(workflow: dict[str, Any], file_id: str) -> dict[str, str | list[str] | None]:

@@ -61,9 +61,13 @@ Generate a migration after changing the ORM models with:
 uv run alembic revision --autogenerate -m "describe schema change"
 ```
 
-Review generated migrations before applying them. Existing databases created before Alembic
-was introduced must be stamped with `uv run alembic stamp head` only after confirming their
-schema matches the initial migration.
+Review generated migrations before applying them. Do not stamp an existing database as
+current unless its schema has been verified against the current models.
+
+The flattened schema replaces the previous inherited tables. Its migration refuses to run
+when the existing database contains data; back up the data and configure a new database
+before upgrading. Defect descriptions and condition assessments are not yet linked to
+their owners; classified defect tables reference their source descriptions directly.
 
 Use the database helpers as follows:
 
@@ -79,6 +83,12 @@ loaded_rak = read_model(Rak, saved_rak.id)
 
 `read_model` and `read_models` accept SQLAlchemy loader options when nested relationships
 are needed. The legacy `create_tables()` helper now applies Alembic migrations through `head`.
+
+CSV-backed database models provide `from_nomic_row(row)` and `from_nomic_df(frame)`.
+For example, `Paal.from_nomic_df(artifact.to_dataframe())` creates one ORM object per row.
+The objects are not persisted and foreign keys are not assigned; source identifiers and
+other unmapped columns remain in `extra_data`. Invalid field values raise an error.
+`NomicRecord` is not covered by these constructors.
 
 ### Van Nomic CSV's naar Excel
 Om nomic CSV's om te zetten naar een excel met gestructuureerde tabellen en geclassificeerde constructieomschrijvingen en gebreken, draaie het `nomic_csv_to_excel` script:
@@ -111,14 +121,31 @@ aangemaakt als die nog niet bestaat. Een classificatiefout wordt gemeld en lever
 
 ### Nomic CSV-bestanden
 
+Een bestaande export kan als runmetadata worden ingelezen met
+`Nomic.from_csvs(Path(r"data\nomic\csv\AMS0204"))`. De raknaam is standaard de mapnaam;
+met `raknaam=` kan deze worden overschreven. Aanwezige `metadata.json`-gegevens worden
+overgenomen en CSV-paden verwijzen naar de opgegeven map. Zonder metadata blijven
+onbekende rungegevens leeg. Deze methode leest geen CSV-rijen in de domeinmodellen.
+Een CSV-artifact kan worden ingelezen als DataFrame met `artifact.to_dataframe()`;
+een ontbrekend CSV-pad of bestand geeft een foutmelding.
+
+Voor een overzicht van de aantallen bronrecords in het nieuwe platte model:
+
+```bash
+uv run python scripts\nomic_csv_statistics.py data\nomic\csv\AMS0204
+```
+
+De mapnaam wordt gebruikt als raknaam van de Nomic-run; de weergegeven raknaam komt
+uit `rakken.csv`. Het script classificeert geen omschrijvingen en schrijft geen bestanden.
+
 `Rak.from_nomic_csvs(csv_dir)` leest de oorspronkelijke gebrekomschrijvingen in op de
 bijbehorende onderdelen, zonder een LLM aan te roepen. De bronrijen staan in
 `gebreksomschrijvingen`; `gebreken` bevat alleen resultaten die later zijn toegevoegd.
 Een Excel-export van een onbewerkt ingelezen rak bevat daarom nog geen geclassificeerde gebreken.
 
 Het bestaande script `uv run python scripts\nomic_csv_to_excel.py --csv-dir <map>`
-verrijkt de omschrijvingen en classificeert de gebreken met de bestaande LLM-workflow. De uitvoermap
-van `Nomic.from_parsed_pdf` kan direct als `<map>` worden gebruikt; de CSV's worden opgeslagen met
+laadt de run met `Nomic.from_csvs`, verrijkt de omschrijvingen en classificeert de gebreken met de bestaande
+LLM-workflow. De uitvoermap van `Nomic.from_parsed_pdf` kan direct als `<map>` worden gebruikt; de CSV's worden opgeslagen met
 lowercase tabelnamen en de Excel-uitvoer gaat standaard naar `data\nomic\processed`.
 Als er al gebreken aanwezig zijn, moet je eerst `rak.clear_classified_gebreken()`
 aanroepen. Dit verwijdert de gebreken in de hele hiërarchie, maar bewaart de bronrijen.

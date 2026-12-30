@@ -1,0 +1,181 @@
+from typing import Self, TypeVar
+
+import pandas as pd
+from pydantic import BaseModel, ConfigDict, Field
+
+from tekstherkenning_ark import constants
+from tekstherkenning_ark.logger import get_logger
+from tekstherkenning_ark.models.nomic import Nomic, NomicArtifact
+from tekstherkenning_ark.models_new.base import NomicCsvMixin
+from tekstherkenning_ark.models_new.boorweerstandsmeting import Boorweerstandsmeting
+from tekstherkenning_ark.models_new.bovenbouw import Bovenbouw
+from tekstherkenning_ark.models_new.gebrek import GebrekVariant
+from tekstherkenning_ark.models_new.gebrek_omschrijving import GebrekOmschrijving
+from tekstherkenning_ark.models_new.houtmonster import Houtmonster
+from tekstherkenning_ark.models_new.kesp import Kesp
+from tekstherkenning_ark.models_new.nomic_csv import number, source_values, text
+from tekstherkenning_ark.models_new.nomic_record import NomicRecord
+from tekstherkenning_ark.models_new.onderbouw import Onderbouw
+from tekstherkenning_ark.models_new.onderloopsheidscherm import Onderloopsheidscherm
+from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResultaat
+from tekstherkenning_ark.models_new.paal import Paal
+from tekstherkenning_ark.models_new.rakdeel import Rakdeel
+from tekstherkenning_ark.models_new.rakdeel_info import RakdeelInfo
+from tekstherkenning_ark.models_new.toestand_onderdeel import ToestandOnderdeel
+from tekstherkenning_ark.models_new.vloer import Vloer
+
+logger = get_logger(__name__)
+T = TypeVar("T", bound=NomicCsvMixin)
+
+
+class Rak(NomicCsvMixin, BaseModel):
+    """A rak and its flat collections of records."""
+
+    model_config = ConfigDict(extra="allow")
+
+    raknaam: str | OnverwachtResultaat
+    totale_lengte_m: float | OnverwachtResultaat
+    opmerkingen: str = ""
+    rakdelen: list[Rakdeel] = Field(default_factory=list)
+    rakdeel_infos: list[RakdeelInfo] = Field(default_factory=list)
+    bovenbouwen: list[Bovenbouw] = Field(default_factory=list)
+    onderbouwen: list[Onderbouw] = Field(default_factory=list)
+    vloeren: list[Vloer] = Field(default_factory=list)
+    onderloopsheidschermen: list[Onderloopsheidscherm] = Field(default_factory=list)
+    palen: list[Paal] = Field(default_factory=list)
+    kespen: list[Kesp] = Field(default_factory=list)
+    houtmonsters: list[Houtmonster] = Field(default_factory=list)
+    boorweerstandsmetingen: list[Boorweerstandsmeting] = Field(default_factory=list)
+    gebreksomschrijvingen: list[GebrekOmschrijving] = Field(default_factory=list)
+    gebreken: list[GebrekVariant] = Field(default_factory=list)
+    toestand_onderdelen: list[ToestandOnderdeel] = Field(default_factory=list)
+    onverwachte_resultaten: list[OnverwachtResultaat] = Field(default_factory=list)
+    nomic_document: list[NomicRecord] = Field(default_factory=list)
+    nomic_samenvattingen: list[NomicRecord] = Field(default_factory=list)
+    nomic_wijzigingen: list[NomicRecord] = Field(default_factory=list)
+
+    @classmethod
+    def from_nomic_df_row(cls, row: pd.Series) -> Self:
+        """Create a rak from a Nomic dataframe row.
+
+        Parameters
+        ----------
+        row : pandas.Series
+            A row from the rakken table.
+
+        Returns
+        -------
+        Self
+            The parsed rak.
+        """
+        values = source_values(row)
+        values.update(
+            raknaam=text(values["raknaam"]),
+            totale_lengte_m=number(
+                values["totale_lengte_m"], "totale_lengte_m", integer=False, allow_unavailable=False
+            ),
+            opmerkingen=text(values.get("opmerkingen")),
+        )
+        return cls.model_validate(values)
+
+    @classmethod
+    def from_nomic(cls, nomic: Nomic) -> Self:
+        """Create a rak and its source records from Nomic artifacts.
+
+        Parameters
+        ----------
+        nomic : Nomic
+            A Nomic run with locally available CSV table artifacts.
+
+        Returns
+        -------
+        Self
+            A rak populated with source records in their original order.
+
+        Notes
+        -----
+        The rakken, constructieomschrijvingen, palen, kespen,
+        gebrekomschrijvingen and toestandsbepalingen tables are required.
+        Other known tables are optional. Table names are matched
+        case-insensitively against artifact names or CSV filenames; unknown
+        tables are logged and skipped. No descriptions are classified.
+
+        Raises
+        ------
+        ValueError
+            If required tables are missing, table artifacts are ambiguous, or
+            the rakken table does not contain exactly one named rak.
+        FileNotFoundError
+            If an artifact's CSV file does not exist.
+        """
+        required_tables = {
+            constants.RAK_CSV_FNAME,
+            constants.RAKDEEL_CSV_FNAME,
+            constants.PAAL_CSV_FNAME,
+            constants.KESP_CSV_FNAME,
+            constants.GEBREK_OMSCHRIJVING_CSV_FNAME,
+            constants.TOESTAND_ONDERDEEL_CSV_FNAME,
+        }
+        known_tables = required_tables | {
+            constants.HOUTMONSTER_CSV_FNAME,
+            constants.BOORWEERSTANDSMETING_CSV_FNAME,
+            constants.NOMIC_DOCUMENT_CSV_FNAME,
+            constants.NOMIC_SAMENVATTING_CSV_FNAME,
+            constants.NOMIC_WIJZIGING_CSV_FNAME,
+        }
+        artifacts: dict[str, NomicArtifact] = {}
+        for artifact in nomic.artifacts:
+            if artifact.type != "TABLE":
+                continue
+            name = f"{artifact.name.strip().casefold().removesuffix('.csv')}.csv"
+            filename = artifact.csv_path.name.casefold() if artifact.csv_path is not None else None
+            if name in known_tables and filename in known_tables and name != filename:
+                raise ValueError(f"Nomic artifact {artifact.name!r} conflicts with CSV filename {filename!r}")
+            table = name if name in known_tables else filename
+            if table is None or table not in known_tables:
+                logger.warning(f"Ignoring unrecognized Nomic table artifact {artifact.name!r}")
+                continue
+            if table in artifacts:
+                raise ValueError(f"Multiple Nomic artifacts found for {table!r}")
+            artifacts[table] = artifact
+
+        missing = required_tables - artifacts.keys()
+        if missing:
+            raise ValueError(f"Missing required Nomic table artifacts: {', '.join(sorted(missing))}")
+
+        def read_table(name: str, model: type[T]) -> list[T]:
+            """Load a source table through its model.
+
+            Parameters
+            ----------
+            name : str
+                The source table filename.
+            model : type[T]
+                The model used to parse the table.
+
+            Returns
+            -------
+            list[T]
+                Source records, or an empty list for an absent optional table.
+            """
+            artifact = artifacts.get(name)
+            return model.from_nomic_df(artifact.to_dataframe()) if artifact is not None else []
+
+        rakken = read_table(constants.RAK_CSV_FNAME, cls)
+        if len(rakken) != 1:
+            raise ValueError(f"Expected exactly one rak record in {constants.RAK_CSV_FNAME}")
+        rak = rakken[0]
+        if not isinstance(rak.raknaam, str) or not rak.raknaam.strip():
+            raise ValueError(f"The raknaam in {constants.RAK_CSV_FNAME} must not be empty")
+
+        rak.rakdelen = read_table(constants.RAKDEEL_CSV_FNAME, Rakdeel)
+        rak.palen = read_table(constants.PAAL_CSV_FNAME, Paal)
+        rak.kespen = read_table(constants.KESP_CSV_FNAME, Kesp)
+        rak.houtmonsters = read_table(constants.HOUTMONSTER_CSV_FNAME, Houtmonster)
+        rak.boorweerstandsmetingen = read_table(constants.BOORWEERSTANDSMETING_CSV_FNAME, Boorweerstandsmeting)
+        rak.gebreksomschrijvingen = read_table(constants.GEBREK_OMSCHRIJVING_CSV_FNAME, GebrekOmschrijving)
+        rak.toestand_onderdelen = read_table(constants.TOESTAND_ONDERDEEL_CSV_FNAME, ToestandOnderdeel)
+        rak.nomic_document = read_table(constants.NOMIC_DOCUMENT_CSV_FNAME, NomicRecord)
+        rak.nomic_samenvattingen = read_table(constants.NOMIC_SAMENVATTING_CSV_FNAME, NomicRecord)
+        rak.nomic_wijzigingen = read_table(constants.NOMIC_WIJZIGING_CSV_FNAME, NomicRecord)
+        return rak

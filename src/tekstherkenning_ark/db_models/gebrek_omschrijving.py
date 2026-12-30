@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from sqlalchemy import Boolean, ForeignKey, String, Text
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+import pandas as pd
+from sqlalchemy import Boolean, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
 
 from tekstherkenning_ark.db_models.base import Base, JSONValue
+from tekstherkenning_ark.db_models.nomic_csv import extra_data, text
 from tekstherkenning_ark.enums import NietBeschikbaar
-
-if TYPE_CHECKING:
-    from tekstherkenning_ark.db_models.gebrek import Gebrek
-    from tekstherkenning_ark.db_models.rak_base_model import RakBaseModel
 
 
 class GebrekOmschrijving(Base):
@@ -19,41 +17,28 @@ class GebrekOmschrijving(Base):
     __tablename__ = "gebrek_omschrijvingen"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    owner_id: Mapped[int | None] = mapped_column(
-        ForeignKey("rak_base_models.id"),
-        nullable=True,
-    )
     codering: Mapped[str] = mapped_column(String, nullable=False)
     omschrijving: Mapped[str] = mapped_column(Text, nullable=False)
     figuurnummer: Mapped[str | NietBeschikbaar] = mapped_column(JSONValue(), nullable=False)
     extra_data: Mapped[dict[str, Any]] = mapped_column(JSONValue(), default=dict, nullable=False)
     is_classified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
-    owner: Mapped[RakBaseModel | None] = relationship(
-        "RakBaseModel",
-        back_populates="gebreksomschrijvingen",
-        foreign_keys=[owner_id],
-    )
-    _extracted_gebreken: Mapped[list[Gebrek]] = relationship(
-        "Gebrek",
-        back_populates="omschrijving",
-        foreign_keys="Gebrek.omschrijving_id",
-        cascade="all, delete-orphan",
-    )
+    @classmethod
+    def from_nomic_row(cls, row: pd.Series) -> GebrekOmschrijving:
+        """Create a GebrekOmschrijving from one Nomic CSV row."""
+        if not row.index.is_unique:
+            raise ValueError("Nomic dataframe columns must be unique")
+        return cls(
+            codering=text(row["codering"]),
+            omschrijving=text(row["omschrijving"]),
+            figuurnummer=text(row["figuurnummer"]),
+            is_classified=False,
+            extra_data=extra_data(row, ("codering", "omschrijving", "figuurnummer")),
+        )
 
-    @property
-    def gebrek_type(self) -> str:
-        """Return the model type name used by the source model."""
-        return type(self).__name__
-
-    @property
-    def extracted_gebreken(self) -> list[Gebrek] | None:
-        """Return classified defects, or ``None`` while classification is pending."""
-        if not self.is_classified:
-            return None
-        return self._extracted_gebreken
-
-    @extracted_gebreken.setter
-    def extracted_gebreken(self, value: list[Gebrek] | None) -> None:
-        self._extracted_gebreken = value or []
-        self.is_classified = value is not None
+    @classmethod
+    def from_nomic_df(cls, frame: pd.DataFrame) -> list[GebrekOmschrijving]:
+        """Create GebrekOmschrijving objects in dataframe row order."""
+        if not frame.columns.is_unique:
+            raise ValueError("Nomic dataframe columns must be unique")
+        return [cls.from_nomic_row(row) for _, row in frame.iterrows()]
