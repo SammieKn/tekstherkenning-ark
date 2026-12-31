@@ -1,10 +1,37 @@
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, computed_field
 
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.models_new.base import BeschikbareTekst, SourceModel
 from tekstherkenning_ark.models_new.gebrek_omschrijving import GebrekOmschrijving
+
+
+def _start(start: object, eind: object, lengte: object) -> float | NietBeschikbaar:
+    """Return the filled-in start, or derive it from the end and length."""
+    if isinstance(start, float):
+        return start
+    if isinstance(eind, float) and isinstance(lengte, float):
+        return eind - lengte
+    return NietBeschikbaar.LEEG
+
+
+def _eind(start: object, eind: object, lengte: object) -> float | NietBeschikbaar:
+    """Return the filled-in end, or derive it from the start and length."""
+    if isinstance(eind, float):
+        return eind
+    if isinstance(start, float) and isinstance(lengte, float):
+        return start + lengte
+    return NietBeschikbaar.LEEG
+
+
+def _lengte(start: object, eind: object, lengte: object) -> float | NietBeschikbaar:
+    """Return the filled-in length, or derive it from the start and end."""
+    if isinstance(lengte, float):
+        return lengte
+    if isinstance(start, float) and isinstance(eind, float):
+        return eind - start
+    return NietBeschikbaar.LEEG
 
 
 class Gebrek(SourceModel):
@@ -13,6 +40,12 @@ class Gebrek(SourceModel):
     model_pad: str | None = None
     codering: str | None = None
     gebreksomschrijving: GebrekOmschrijving | None = None
+
+    @computed_field
+    @property
+    def gebrek_type(self) -> str:
+        """Return the concrete defect type."""
+        return type(self).__name__
 
 
 class Scheur(Gebrek):
@@ -178,6 +211,36 @@ class BuikInWand(Gebrek):
         description="Mate van uitbuiking in centimeters.",
     )
 
+    @computed_field
+    @property
+    def start_buik_van_startrak_m(self) -> float | NietBeschikbaar:
+        """Return the start of the bulge, derived from its end and length if needed."""
+        return _start(
+            self.start_buik_van_startrak_m_ingevuld,
+            self.eind_buik_van_startrak_m_ingevuld,
+            self.lengte_buik_m_ingevuld,
+        )
+
+    @computed_field
+    @property
+    def eind_buik_van_startrak_m(self) -> float | NietBeschikbaar:
+        """Return the end of the bulge, derived from its start and length if needed."""
+        return _eind(
+            self.start_buik_van_startrak_m_ingevuld,
+            self.eind_buik_van_startrak_m_ingevuld,
+            self.lengte_buik_m_ingevuld,
+        )
+
+    @computed_field
+    @property
+    def lengte_buik_m(self) -> float | NietBeschikbaar:
+        """Return the length of the bulge, derived from its start and end if needed."""
+        return _lengte(
+            self.start_buik_van_startrak_m_ingevuld,
+            self.eind_buik_van_startrak_m_ingevuld,
+            self.lengte_buik_m_ingevuld,
+        )
+
 
 class Scheefstand(Gebrek):
     """Een afwijking van de wand uit de verticale stand."""
@@ -216,6 +279,36 @@ class Scheefstand(Gebrek):
         default=NietBeschikbaar.LEEG,
         description="Hoek van de scheefstand in graden, bijvoorbeeld aangeduid met 'hoek' of '°'.",
     )
+
+    @computed_field
+    @property
+    def start_scheefstand_van_startrak_m(self) -> float | NietBeschikbaar:
+        """Return the start of the lean, derived from its end and length if needed."""
+        return _start(
+            self.start_scheefstand_van_startrak_m_ingevuld,
+            self.eind_scheefstand_van_startrak_m_ingevuld,
+            self.lengte_scheefstand_m_ingevuld,
+        )
+
+    @computed_field
+    @property
+    def eind_scheefstand_van_startrak_m(self) -> float | NietBeschikbaar:
+        """Return the end of the lean, derived from its start and length if needed."""
+        return _eind(
+            self.start_scheefstand_van_startrak_m_ingevuld,
+            self.eind_scheefstand_van_startrak_m_ingevuld,
+            self.lengte_scheefstand_m_ingevuld,
+        )
+
+    @computed_field
+    @property
+    def lengte_scheefstand_m(self) -> float | NietBeschikbaar:
+        """Return the length of the lean, derived from its start and end if needed."""
+        return _lengte(
+            self.start_scheefstand_van_startrak_m_ingevuld,
+            self.eind_scheefstand_van_startrak_m_ingevuld,
+            self.lengte_scheefstand_m_ingevuld,
+        )
 
 
 class LokaalVerdwenenMetselwerk(Gebrek):

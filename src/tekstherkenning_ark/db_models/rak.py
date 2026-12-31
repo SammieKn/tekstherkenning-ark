@@ -15,7 +15,7 @@ class Rak(Base):
     extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     totale_lengte_m: Mapped[str] = mapped_column(Text)
     opmerkingen: Mapped[str] = mapped_column(Text, default="")
-    aantal_rakdelen: Mapped[str | None] = mapped_column(Text)
+    nomic_aantal_rakdelen: Mapped[str | None] = mapped_column(Text)
     bron: Mapped[str | None] = mapped_column(Text)
     pagina: Mapped[str | None] = mapped_column(Text)
     JSONValueopmerkingen: Mapped[str | None] = mapped_column(Text)

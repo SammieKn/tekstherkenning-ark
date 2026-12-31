@@ -68,13 +68,43 @@ unexpected results are retained as well. Extra fields and unexpected values must
 JSON-compatible, otherwise writing fails. A valid nonempty raknaam is required to store
 a rak.
 
-The migration baseline does not yet include the new `rakdeel_info` foreign key and must
-be reset before initializing a fresh database. Existing databases cannot be used with the
-new schema without rebuilding them. After resetting the baseline, initialize with:
+The migration baseline does not yet include the `rakdeel_name` columns or the
+`rakdeel_info` foreign key and must be reset before initializing a fresh database.
+Existing databases cannot be used with the new schema without rebuilding them. After
+resetting the baseline, initialize with:
 
 ```powershell
 uv run alembic upgrade head
 ```
+
+#### Creating a new migration
+
+After changing the SQLAlchemy models in `db_models`, create a migration against the
+database selected in `.env` (use a local database, not a shared one):
+
+```powershell
+uv run alembic upgrade head
+uv run alembic revision --autogenerate -m "add opmerking to paal"
+```
+
+The first command brings the database up to date, which autogenerate requires. The second
+compares it with the models and writes a new file to
+`src\tekstherkenning_ark\migrations\versions`. Review that file before applying it:
+
+- A renamed column appears as a drop plus an add, which loses its data. Replace these with
+  `alter_column(..., new_column_name=...)`.
+- SQLite cannot change column types or constraints in place. Put such operations in a
+  `with op.batch_alter_table("<table>") as batch_op:` block and give constraints a name.
+- A new non-nullable column needs a `server_default` if the table can contain rows.
+
+Then apply the migration and check that no model changes are left:
+
+```powershell
+uv run alembic upgrade head
+uv run alembic check
+```
+
+Commit the migration file together with the model changes.
 
 The low-level helpers in `db` still read and write SQLAlchemy objects.
 

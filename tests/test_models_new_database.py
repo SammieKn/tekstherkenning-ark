@@ -52,7 +52,7 @@ def test_complete_rak_round_trips_with_errors_and_description_links(database: Da
     rak = Rak(
         raknaam="R1",
         totale_lengte_m=error,
-        aantal_rakdelen="2",
+        nomic_aantal_rakdelen="2",
         pagina="3",
         custom={"note": ["kept", 2]},
         rakdelen=[source],
@@ -141,14 +141,14 @@ def test_invalid_integer_fields_round_trip_as_unexpected_results(database: Datab
         raknaam="R1",
         totale_lengte_m=1,
         pagina="invalid page",
-        aantal_rakdelen="invalid count",
+        nomic_aantal_rakdelen="invalid count",
         rakdelen=[Rakdeel(rak_id="R1", rakdeel_name="A", pagina="invalid child page")],
     )
     rak.to_db(database)
     restored = Rak.from_db("R1", database)
     assert restored == rak
     assert isinstance(restored.pagina, OnverwachtResultaat)
-    assert isinstance(restored.aantal_rakdelen, OnverwachtResultaat)
+    assert isinstance(restored.nomic_aantal_rakdelen, OnverwachtResultaat)
     assert isinstance(restored.rakdelen[0].pagina, OnverwachtResultaat)
 
 

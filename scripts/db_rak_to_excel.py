@@ -45,6 +45,15 @@ _COLLECTIONS: tuple[tuple[str, type[BaseModel]], ...] = (
 )
 
 
+def _without_descriptions(value: object) -> object:
+    """Remove source descriptions from nested defects to keep cells within Excel's text limit."""
+    if isinstance(value, list):
+        return [_without_descriptions(item) for item in value]
+    if isinstance(value, dict):
+        return {key: item for key, item in value.items() if key != "gebreksomschrijving"}
+    return value
+
+
 def _row(model: BaseModel, *, exclude: set[str] | None = None) -> dict[str, object]:
     """Convert model fields to Excel cell values, encoding nested data as JSON.
 
@@ -62,7 +71,9 @@ def _row(model: BaseModel, *, exclude: set[str] | None = None) -> dict[str, obje
     """
     values = model.model_dump(mode="json", exclude=exclude)
     return {
-        key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
+        key: (
+            json.dumps(_without_descriptions(value), ensure_ascii=False) if isinstance(value, (dict, list)) else value
+        )
         for key, value in values.items()
     }
 
@@ -88,9 +99,7 @@ def _defect_rows(rak: Rak) -> list[dict[str, object]]:
     rows = []
     for defect in rak.gebreken:
         values = _row(defect, exclude={"gebreksomschrijving"})
-        if "gebrek_type" in values:
-            raise ValueError("Defect field 'gebrek_type' conflicts with the exported defect type")
-        row = {"gebrek_type": type(defect).__name__, **values}
+        row = {"gebrek_type": values.pop("gebrek_type"), **values}
         if defect.gebreksomschrijving is not None:
             for name, value in _row(defect.gebreksomschrijving).items():
                 column = f"gebreksomschrijving_{name}"
@@ -122,7 +131,8 @@ def _unexpected_result_rows(rak: Rak) -> list[dict[str, object]]:
 
     def add_field_errors(record: BaseModel, sheet: str, row_number: int, prefix: str = "") -> None:
         """Append field errors with a location in the exported workbook."""
-        for name, value in record:
+        for name in [*type(record).model_fields, *type(record).model_computed_fields, *(record.model_extra or {})]:
+            value = getattr(record, name)
             if not isinstance(value, OnverwachtResultaat):
                 continue
             result = _row(value)
@@ -176,6 +186,7 @@ def export_rak_to_excel(rak: Rak, output_dir: Path) -> Path:
     if output_path.exists():
         raise FileExistsError(f"Output file already exists: {output_path}")
 
+    rak.link_records()
     collection_names = {name for name, _ in _COLLECTIONS} | {"gebreken"}
     frames = {"rakken": pd.DataFrame([_row(rak, exclude=collection_names)])}
     for name, model_type in _COLLECTIONS:
@@ -188,7 +199,13 @@ def export_rak_to_excel(rak: Rak, output_dir: Path) -> Path:
         frames[name] = (
             pd.DataFrame(rows)
             if rows
-            else pd.DataFrame(columns=[field for field in model_type.model_fields if field not in excluded])
+            else pd.DataFrame(
+                columns=[
+                    field
+                    for field in [*model_type.model_fields, *model_type.model_computed_fields]
+                    if field not in excluded
+                ]
+            )
         )
 
     defect_rows = _defect_rows(rak)

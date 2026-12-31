@@ -8,6 +8,10 @@ tables use ``NomicCsvMixin`` to create objects from dataframes;
 ``Rak.from_nomic`` assembles source records from a Nomic run's artifacts. Rak
 can classify construction and defect descriptions and read or write a rak
 through the database layer.
+
+Computed fields are not stored in the database. Records that need related records
+are linked to their ``Rak``; call ``Rak.link_records`` after appending a record
+to a collection.
 """
 
 from tekstherkenning_ark.models_new.boorweerstandsmeting import Boorweerstandsmeting

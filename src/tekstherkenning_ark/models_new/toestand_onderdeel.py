@@ -2,6 +2,7 @@ from typing import Self
 
 import pandas as pd
 
+from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.models_new.base import NomicCsvMixin, NomicSourceModel
 from tekstherkenning_ark.models_new.nomic_csv import boolean, required_rak_id, source_values, text
@@ -15,6 +16,19 @@ class ToestandOnderdeel(NomicCsvMixin, NomicSourceModel):
     onderdeel: str | None = None
     constructie_onderdeel: str
     aangetast: bool | NietBeschikbaar | OnverwachtResultaat
+
+    @property
+    def onderdeel_groep(self) -> str | None:
+        """Return the component group, using the first matching group."""
+        groups = (
+            ("vloer", constants.CONSTRUCTIE_ONDERDELEN_VLOER),
+            ("onderbouw", constants.CONSTRUCTIE_ONDERDELEN_ONDERBOUW),
+            ("bovenbouw", constants.CONSTRUCTIE_ONDERDELEN_BOVENBOUW),
+            ("onderloopsheidscherm", constants.CONSTRUCTIE_ONDERDELEN_ONDERLOOPSHEIDSCHERM),
+        )
+        return next(
+            (group for group, patterns in groups if any(p in self.constructie_onderdeel for p in patterns)), None
+        )
 
     @classmethod
     def from_nomic_df_row(cls, row: pd.Series) -> Self:

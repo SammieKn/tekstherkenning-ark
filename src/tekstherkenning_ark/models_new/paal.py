@@ -2,15 +2,21 @@ from functools import partial
 from typing import Self
 
 import pandas as pd
-from pydantic import Field, field_validator
+from pydantic import Field, computed_field, field_validator
 
 from tekstherkenning_ark.enums import AansluitingStatus, NietBeschikbaar, SchoorStand
-from tekstherkenning_ark.models_new.base import BeschikbareTekst, NomicCsvMixin, RakBaseModel
+from tekstherkenning_ark.logger import get_logger
+from tekstherkenning_ark.models_new.base import BeschikbareTekst, NomicCsvMixin
+from tekstherkenning_ark.models_new.gebrek import Scheur
+from tekstherkenning_ark.models_new.linked import LinkedRecord
 from tekstherkenning_ark.models_new.nomic_csv import boolean, enum_value, number, required_rak_id, source_values, text
 from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResultaat
+from tekstherkenning_ark.utils import get_paal_id
+
+logger = get_logger(__name__)
 
 
-class Paal(NomicCsvMixin, RakBaseModel):
+class Paal(NomicCsvMixin, LinkedRecord):
     """Information about a paal."""
 
     paal_nummer: str | OnverwachtResultaat
@@ -73,3 +79,47 @@ class Paal(NomicCsvMixin, RakBaseModel):
             opmerkingen=text(values.get("opmerkingen")),
         )
         return cls.model_validate(values)
+
+    @computed_field
+    @property
+    def paalrij_nummer(self) -> int | None:
+        """Return the pile row number (P1.12 -> 12), or None if it cannot be derived."""
+        try:
+            return int(self.paal_nummer.split(".")[1])
+        except (AttributeError, IndexError, ValueError):
+            logger.warning(f"Failed to extract paalrij nummer from paal nummer {self.paal_nummer}")
+            return None
+
+    @computed_field
+    @property
+    def paal_nummer_main(self) -> int | None:
+        """Return the main pile number (P1.12 -> 1), or None if it cannot be derived."""
+        try:
+            return int(self.paal_nummer.split(".")[0].replace("P", ""))
+        except (AttributeError, ValueError):
+            logger.warning(f"Failed to extract main nummer from paal nummer {self.paal_nummer}")
+            return None
+
+    @property
+    def is_schoorpaal(self) -> bool:
+        """Return whether the pile has a batter direction."""
+        return self.schoor_richting in (SchoorStand.POSITIEF, SchoorStand.NEGATIEF)
+
+    @computed_field
+    @property
+    def n_scheuren(self) -> int | None:
+        """Return the number of cracks in this pile, or None if the pile is not linked to a rak."""
+        if self._rak is None:
+            return None
+        return sum(
+            isinstance(gebrek, Scheur) and get_paal_id(gebrek.codering or "") == self.paal_nummer
+            for gebrek in self._gebreken_at("onderbouw/palen")
+        )
+
+    @computed_field
+    @property
+    def is_ongewenste_schoorstand(self) -> bool | None:
+        """Return whether the batter direction is negative, or None without a direction."""
+        if not self.schoor_richting:
+            return None
+        return self.schoor_richting is SchoorStand.NEGATIEF

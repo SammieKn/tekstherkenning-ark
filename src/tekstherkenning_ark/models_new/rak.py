@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Self, TypeVar
 
 import pandas as pd
 from openai import AzureOpenAI
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, computed_field, field_validator, model_validator
 
 from tekstherkenning_ark import constants
 from tekstherkenning_ark.enums import MateriaalVloer, NietBeschikbaar
@@ -29,7 +29,7 @@ from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResult
 from tekstherkenning_ark.models_new.paal import Paal
 from tekstherkenning_ark.models_new.rakdeel import Rakdeel
 from tekstherkenning_ark.models_new.rakdeel_info import RakdeelInfo
-from tekstherkenning_ark.models_new.source import SourceModel
+from tekstherkenning_ark.models_new.source import SourceModel, without_computed_values
 from tekstherkenning_ark.models_new.toestand_onderdeel import ToestandOnderdeel
 from tekstherkenning_ark.models_new.vloer import Vloer
 from tekstherkenning_ark.nomic import Nomic, NomicArtifact
@@ -37,6 +37,16 @@ from tekstherkenning_ark.nomic import Nomic, NomicArtifact
 logger = get_logger(__name__)
 T = TypeVar("T", bound=NomicCsvMixin)
 TSource = TypeVar("TSource", bound=SourceModel)
+
+_LINKED_COLLECTIONS = (
+    "rakdelen",
+    "bovenbouwen",
+    "onderbouwen",
+    "vloeren",
+    "onderloopsheidschermen",
+    "palen",
+    "kespen",
+)
 
 if TYPE_CHECKING:
     from tekstherkenning_ark.db import Database
@@ -50,7 +60,7 @@ class Rak(NomicCsvMixin, BaseModel):
     raknaam: str | OnverwachtResultaat
     totale_lengte_m: float | OnverwachtResultaat
     opmerkingen: str = ""
-    aantal_rakdelen: int | OnverwachtResultaat | None = None
+    nomic_aantal_rakdelen: int | OnverwachtResultaat | None = None
     bron: str | None = None
     pagina: int | OnverwachtResultaat | None = None
     JSONValueopmerkingen: str | None = None
@@ -69,6 +79,53 @@ class Rak(NomicCsvMixin, BaseModel):
     toestand_onderdelen: list[ToestandOnderdeel] = Field(default_factory=list)
     onverwachte_resultaten: list[OnverwachtResultaat] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def drop_computed_values(cls, data: object) -> object:
+        """Ignore computed values from serialized input."""
+        return without_computed_values(cls, data)
+
+    @model_validator(mode="after")
+    def link_after_validation(self) -> Self:
+        """Link the records so their computed fields can use this rak."""
+        self.link_records()
+        return self
+
+    def __setattr__(self, name: str, value: object) -> None:
+        """Link the records of a replaced collection to this rak."""
+        super().__setattr__(name, value)
+        if name in _LINKED_COLLECTIONS:
+            self.link_records()
+
+    def __deepcopy__(self, memo: dict[int, object] | None = None) -> Self:
+        """Copy the rak and link the copied records to the copy."""
+        rak = super().__deepcopy__(memo)
+        rak.link_records()
+        return rak
+
+    def __setstate__(self, state: dict) -> None:
+        """Restore a pickled rak and link its records."""
+        super().__setstate__(state)
+        self.link_records()
+
+    def link_records(self) -> None:
+        """Link records to this rak so their computed fields can use related records.
+
+        Notes
+        -----
+        This happens automatically on construction and when a collection is assigned.
+        Call it after appending a record to a collection.
+        """
+        for name in _LINKED_COLLECTIONS:
+            for record in getattr(self, name):
+                record.link_rak(self)
+
+    @computed_field
+    @property
+    def aantal_rakdelen(self) -> int:
+        """Return the number of rakdelen."""
+        return len(self.rakdelen)
+
     @field_validator("rakdeel_infos")
     @classmethod
     def reconnect_rakdeel_infos(cls, values: list[RakdeelInfo], info: ValidationInfo) -> list[RakdeelInfo]:
@@ -83,7 +140,7 @@ class Rak(NomicCsvMixin, BaseModel):
                 value.rakdeel = matches[0]
         return values
 
-    @field_validator("aantal_rakdelen", "pagina", mode="before")
+    @field_validator("nomic_aantal_rakdelen", "pagina", mode="before")
     @classmethod
     def parse_integer_field(cls, value: object, info: ValidationInfo) -> object:
         """Parse optional integers and retain invalid values."""
@@ -111,6 +168,8 @@ class Rak(NomicCsvMixin, BaseModel):
             The parsed rak.
         """
         values = source_values(row)
+        if "aantal_rakdelen" in values:
+            values["nomic_aantal_rakdelen"] = values.pop("aantal_rakdelen")
         values.update(
             raknaam=text(values["raknaam"]),
             totale_lengte_m=number(
@@ -333,6 +392,7 @@ class Rak(NomicCsvMixin, BaseModel):
                 component = component_type(rak_id=rakdeel.rak_id, rakdeel_name=rakdeel.rakdeel_name)
                 records.append(component)
                 components[rakdeel.rakdeel_name] = component
+        self.link_records()
         return components
 
     def generate_rakdeel_fields(self) -> None:
@@ -386,6 +446,7 @@ class Rak(NomicCsvMixin, BaseModel):
                     rak_id=rakdeel.rak_id, rakdeel_name=rakdeel.rakdeel_name, materiaal=info.materiaal_vloer
                 )
                 self.vloeren.append(component)
+                component.link_rak(self)
             if component.materiaal is NietBeschikbaar.LEEG and info.materiaal_vloer is not NietBeschikbaar.LEEG:
                 component.materiaal = info.materiaal_vloer
             if component.bovenkant_vloer_cm_tov_nap is None:
@@ -401,6 +462,7 @@ class Rak(NomicCsvMixin, BaseModel):
                 self.onderloopsheidschermen.append(
                     Onderloopsheidscherm(rak_id=rakdeel.rak_id, rakdeel_name=rakdeel.rakdeel_name)
                 )
+        self.link_records()
 
     def generate_structural_components(self) -> None:
         """Generate all missing structural records from classified rakdeel information."""

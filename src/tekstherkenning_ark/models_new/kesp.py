@@ -4,12 +4,17 @@ from typing import Self
 import pandas as pd
 
 from tekstherkenning_ark.enums import NietBeschikbaar
-from tekstherkenning_ark.models_new.base import NomicCsvMixin, RakBaseModel
+from tekstherkenning_ark.logger import get_logger
+from tekstherkenning_ark.models_new.base import NomicCsvMixin
+from tekstherkenning_ark.models_new.linked import LinkedRecord
 from tekstherkenning_ark.models_new.nomic_csv import boolean, number, required_rak_id, source_values, text
 from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResultaat
+from tekstherkenning_ark.utils import get_kesp_id
+
+logger = get_logger(__name__)
 
 
-class Kesp(NomicCsvMixin, RakBaseModel):
+class Kesp(NomicCsvMixin, LinkedRecord):
     """Information about a kesp."""
 
     kesp_nummer: str | OnverwachtResultaat
@@ -63,3 +68,19 @@ class Kesp(NomicCsvMixin, RakBaseModel):
             opmerkingen=text(values.get("opmerkingen")),
         )
         return cls.model_validate(values)
+
+    @property
+    def is_slecht(self) -> bool:
+        """Return whether the kesp is affected or has defects."""
+        return bool(self.is_aangetast) or any(
+            get_kesp_id(gebrek.codering or "") == self.kesp_nummer for gebrek in self._gebreken_at("onderbouw/kespen")
+        )
+
+    @property
+    def kesp_nummer_main(self) -> int | None:
+        """Return the number of a kesp_nummer such as K12, or None if it cannot be derived."""
+        try:
+            return int(self.kesp_nummer.lstrip("K"))
+        except (AttributeError, ValueError):
+            logger.warning(f"Failed to extract main nummer from kesp nummer {self.kesp_nummer}")
+            return None
