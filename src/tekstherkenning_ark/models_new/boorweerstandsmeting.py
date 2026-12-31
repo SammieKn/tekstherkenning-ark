@@ -12,7 +12,7 @@ from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResult
 class Boorweerstandsmeting(NomicCsvMixin, RakBaseModel):
     """A drill resistance measurement."""
 
-    rakdeel_id: str | OnverwachtResultaat
+    rakdeel_name: str | OnverwachtResultaat
     codering: str | OnverwachtResultaat
     rak_code: str | OnverwachtResultaat
     paal_nummer: str | OnverwachtResultaat
@@ -42,7 +42,7 @@ class Boorweerstandsmeting(NomicCsvMixin, RakBaseModel):
         values = source_values(row)
         parse_number = partial(number, rak_id=required_rak_id(values))
         values.update(
-            rakdeel_id=text(values["rakdeel_id"]),
+            rakdeel_name=text(values["rakdeel_name"]),
             codering=text(values["codering"]),
             rak_code=text(values["rak_code"]),
             paal_nummer=text(values["paal_nummer"]),

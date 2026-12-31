@@ -13,7 +13,7 @@ from openai import AzureOpenAI
 from pydantic import BaseModel
 
 import tekstherkenning_ark.db as db_module
-from scripts import nomic_csv_statistics
+from scripts import db_rak_to_excel, nomic_csv_statistics
 from tekstherkenning_ark.db import Database, DatabaseSettings
 from tekstherkenning_ark.db_models import Base
 from tekstherkenning_ark.enums import AansluitingStatus, NietBeschikbaar, OnverwachtResultaatType
@@ -130,7 +130,7 @@ def test_source_models_import_rows_and_dataframes(
         assert isinstance(record, model_type)
         assert getattr(record, field) == expected
         assert record.rak_id == "TESTRAK"
-        assert record.rakdeel_id == "Constructie A"
+        assert record.rakdeel_name == "Constructie A"
         assert record.bron_extra == "bron"
         assert model_type.model_validate_json(record.model_dump_json()) == record
     assert model_type.from_nomic_df(frame.iloc[:0]) == []
@@ -141,7 +141,7 @@ def test_source_csv_columns_are_declared(model_type: type[Any], source: dict[str
     """Expose source columns as declared fields rather than only allowing extras."""
     assert set(source) <= set(model_type.model_fields)
     if model_type is not Rak:
-        assert {"rak_id", "rakdeel_id", "bron", "bron_rij", "pagina"} <= set(model_type.model_fields)
+        assert {"rak_id", "rakdeel_name", "bron", "bron_rij", "pagina"} <= set(model_type.model_fields)
 
 
 @pytest.mark.parametrize(
@@ -187,7 +187,7 @@ def test_kespen_csv_imports_values_and_calls_row_constructor(monkeypatch: pytest
     assert [kesp.kesp_nummer for kesp in kespen] == ["K1", "K2"]
     assert kespen[0].is_aangetast is True
     assert kespen[1].lengte_uitstekend_deel_cm is NietBeschikbaar.NIET_VAN_TOEPASSING
-    assert kespen[1].rakdeel_id == "Constructie A"
+    assert kespen[1].rakdeel_name == "Constructie A"
 
 
 def test_unavailable_values_and_invalid_values_remain_distinguishable(caplog: pytest.LogCaptureFixture) -> None:
@@ -239,8 +239,12 @@ def test_missing_values_and_invalid_schema_are_handled_explicitly() -> None:
     record = NomicRecord.from_nomic_df_row(
         pd.Series({"rak_id": "TESTRAK", "rakdeel_id": float("nan"), "bron": float("nan")})
     )
-    assert record.rakdeel_id is None
+    assert record.rakdeel_name is None
     assert record.model_dump()["bron"] is None
+
+    ambiguous = pd.Series({"rak_id": "TESTRAK", "rakdeel_id": "A", "rakdeel_name": "B"})
+    with pytest.raises(ValueError, match="columns must be unique"):
+        NomicRecord.from_nomic_df_row(ambiguous)
 
     duplicate = pd.DataFrame([["K1", "K2"]], columns=["kesp_nummer", "kesp_nummer"])
     with pytest.raises(ValueError, match="columns must be unique"):
@@ -304,9 +308,9 @@ def test_rak_from_nomic_loads_all_source_artifacts(nomic_run: Nomic, tmp_path: P
     assert rak.raknaam == "TESTRAK"
     assert rak.totale_lengte_m == 12.5
     assert rak.opmerkingen == "notitie"
-    assert [item.rakdeel_id for item in rak.rakdelen] == ["Constructie A"]
+    assert [item.rakdeel_name for item in rak.rakdelen] == ["Constructie A"]
     assert [item.paal_nummer for item in rak.palen] == ["P1.1", "P9.1"]
-    assert rak.palen[1].rakdeel_id == "Onbekend"
+    assert rak.palen[1].rakdeel_name == "Onbekend"
     assert [item.kesp_nummer for item in rak.kespen] == ["K1"]
     assert [item.houtmonster_code for item in rak.houtmonsters] == ["HM1"]
     assert [item.bma_nummer for item in rak.boorweerstandsmetingen] == ["18"]
@@ -443,7 +447,17 @@ def mock_statistics_classifier(monkeypatch: pytest.MonkeyPatch) -> Mock:
         if response_model.__name__ == "RakdeelInfo":
             assert system_prompt == classificatie.RAKDEEL_PROMPT
             assert omschrijving == "Houten constructie"
-            return response_model.model_validate({"bouwjaar": 1900})
+            return response_model.model_validate(
+                {
+                    "bouwjaar": 1900,
+                    "lengte_rakdeel": 12.5,
+                    "materiaal_bovenbouw": "Metselwerk",
+                    "materiaal_onderbouw": "Hout",
+                    "materiaal_fundering": "Hout",
+                    "materiaal_vloer": "Hout",
+                    "onderloopsheidscherm": True,
+                }
+            )
         assert response_model.__name__ == "GebrekClassificatie"
         assert system_prompt == classificatie.GEBREK_PROMPT
         assert omschrijving == "Codering: GB1\nOmschrijving: Scheur"
@@ -456,9 +470,9 @@ def mock_statistics_classifier(monkeypatch: pytest.MonkeyPatch) -> Mock:
 
 @pytest.fixture
 def statistics_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Database]:
-    """Provide a migrated temporary database for the statistics script."""
+    """Provide an isolated database using the current model schema."""
     database = Database(DatabaseSettings(use_local_db=True, local_db_file=tmp_path / "statistics.sqlite"))
-    database.upgrade_database()
+    Base.metadata.create_all(database.engine)
     monkeypatch.setattr(db_module, "database", database)
     yield database
     database.engine.dispose()
@@ -470,6 +484,7 @@ def test_statistics_script_loads_csv_folder_and_reports_source_counts(
     capsys: pytest.CaptureFixture[str],
     mock_statistics_classifier: Mock,
     statistics_database: Database,
+    tmp_path: Path,
 ) -> None:
     """Classify, persist and report the records using the CSV raknaam."""
     assert nomic_run.output_folder.name != "TESTRAK"
@@ -481,6 +496,10 @@ def test_statistics_script_loads_csv_folder_and_reports_source_counts(
     assert "Rak: TESTRAK" in lines
     assert "Rakdelen: 1" in lines
     assert "Rakdeelinfo: 1" in lines
+    assert "Bovenbouwen: 1" in lines
+    assert "Onderbouwen: 1" in lines
+    assert "Vloeren: 1" in lines
+    assert "Onderloopsheidschermen: 1" in lines
     assert "Palen: 2" in lines
     assert "Kespen: 1" in lines
     assert "Houtmonsters: 1" in lines
@@ -494,8 +513,19 @@ def test_statistics_script_loads_csv_folder_and_reports_source_counts(
     assert len(saved.rakdelen) == 1
     assert len(saved.palen) == 2
     assert len(saved.rakdeel_infos) == 1
+    assert saved.rakdeel_infos[0].rakdeel is saved.rakdelen[0]
+    assert saved.rakdelen[0].bouwjaar == 1900
+    assert saved.bovenbouwen[0].rakdeel_name == "Constructie A"
+    assert saved.bovenbouwen[0].materiaal.value == "Metselwerk"
+    assert saved.onderbouwen[0].rakdeel_name == "Constructie A"
+    assert saved.onderbouwen[0].materiaal_fundering.value == "Hout"
     assert len(saved.gebreken) == 1
     assert saved.gebreken[0].gebreksomschrijving is saved.gebreksomschrijvingen[0]
+    output = db_rak_to_excel.export_rak_to_excel(saved, tmp_path / "excel")
+    assert pd.read_excel(output, sheet_name="bovenbouwen").iloc[0]["materiaal"] == "Metselwerk"
+    assert pd.read_excel(output, sheet_name="onderbouwen").iloc[0]["materiaal_fundering"] == "Hout"
+    assert pd.read_excel(output, sheet_name="vloeren").iloc[0]["materiaal"] == "Hout"
+    assert pd.read_excel(output, sheet_name="onderloopsheidschermen").iloc[0]["rakdeel_name"] == "Constructie A"
 
 
 @pytest.mark.usefixtures("mock_statistics_classifier", "statistics_database")

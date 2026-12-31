@@ -7,6 +7,7 @@ from openai import AzureOpenAI
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from tekstherkenning_ark import constants
+from tekstherkenning_ark.enums import MateriaalVloer, NietBeschikbaar
 from tekstherkenning_ark.logger import get_logger
 from tekstherkenning_ark.models_new.base import NomicCsvMixin
 from tekstherkenning_ark.models_new.boorweerstandsmeting import Boorweerstandsmeting
@@ -28,12 +29,14 @@ from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResult
 from tekstherkenning_ark.models_new.paal import Paal
 from tekstherkenning_ark.models_new.rakdeel import Rakdeel
 from tekstherkenning_ark.models_new.rakdeel_info import RakdeelInfo
+from tekstherkenning_ark.models_new.source import SourceModel
 from tekstherkenning_ark.models_new.toestand_onderdeel import ToestandOnderdeel
 from tekstherkenning_ark.models_new.vloer import Vloer
 from tekstherkenning_ark.nomic import Nomic, NomicArtifact
 
 logger = get_logger(__name__)
 T = TypeVar("T", bound=NomicCsvMixin)
+TSource = TypeVar("TSource", bound=SourceModel)
 
 if TYPE_CHECKING:
     from tekstherkenning_ark.db import Database
@@ -65,6 +68,20 @@ class Rak(NomicCsvMixin, BaseModel):
     gebreken: list[GebrekVariant] = Field(default_factory=list)
     toestand_onderdelen: list[ToestandOnderdeel] = Field(default_factory=list)
     onverwachte_resultaten: list[OnverwachtResultaat] = Field(default_factory=list)
+
+    @field_validator("rakdeel_infos")
+    @classmethod
+    def reconnect_rakdeel_infos(cls, values: list[RakdeelInfo], info: ValidationInfo) -> list[RakdeelInfo]:
+        """Reconnect equal sources reconstructed separately during deserialization."""
+        rakdelen = info.data.get("rakdelen", [])
+        source_ids = {id(rakdeel) for rakdeel in rakdelen}
+        for value in values:
+            if id(value.rakdeel) in source_ids:
+                continue
+            matches = [rakdeel for rakdeel in rakdelen if value.rakdeel == rakdeel]
+            if len(matches) == 1:
+                value.rakdeel = matches[0]
+        return values
 
     @field_validator("aantal_rakdelen", "pagina", mode="before")
     @classmethod
@@ -269,6 +286,130 @@ class Rak(NomicCsvMixin, BaseModel):
 
         return read_rak(raknaam, database if database is not None else default_database, cls)
 
+    def _validate_structural_records(self) -> None:
+        """Reject ambiguous or inconsistent rakdelen, rakdeel info and components before any record is changed."""
+        identifiers: set[str] = set()
+        for rakdeel in self.rakdelen:
+            if rakdeel.rak_id != self.raknaam:
+                raise ValueError(f"Rakdeel has conflicting rak_id {rakdeel.rak_id!r}")
+            identifier = rakdeel.rakdeel_name
+            if not isinstance(identifier, str) or not identifier.strip():
+                raise ValueError("A nonempty rakdeel_name is required to generate structural records")
+            if identifier in identifiers:
+                raise ValueError(f"Multiple rakdelen found for rakdeel_name {identifier!r}")
+            identifiers.add(identifier)
+
+        undescribed = {id(rakdeel) for rakdeel in self.rakdelen}
+        for info in self.rakdeel_infos:
+            info.validate_rakdeel()
+            if id(info.rakdeel) not in undescribed:
+                raise ValueError(
+                    f"RakdeelInfo for rakdeel_name {info.rakdeel_name!r} is a duplicate or has no rakdeel"
+                )
+            undescribed.remove(id(info.rakdeel))
+
+        for records in (self.bovenbouwen, self.onderbouwen, self.vloeren, self.onderloopsheidschermen):
+            assigned: set[str] = set()
+            for record in records:
+                if record.rak_id != self.raknaam:
+                    raise ValueError(f"{type(record).__name__} has conflicting rak_id {record.rak_id!r}")
+                if record.rakdeel_name is None:
+                    continue
+                if record.rakdeel_name in assigned:
+                    raise ValueError(
+                        f"Multiple {type(record).__name__} records found for rakdeel_name {record.rakdeel_name!r}"
+                    )
+                assigned.add(record.rakdeel_name)
+
+    def _index_by_rakdeel_name(self, records: list[TSource]) -> dict[str, TSource]:
+        """Index the components assigned to a rakdeel by rakdeel_name."""
+        return {record.rakdeel_name: record for record in records if record.rakdeel_name is not None}
+
+    def _add_missing_components(self, records: list[TSource], component_type: type[TSource]) -> dict[str, TSource]:
+        """Add a missing component for every rakdeel and index them by rakdeel_name."""
+        components = self._index_by_rakdeel_name(records)
+        for rakdeel in self.rakdelen:
+            if rakdeel.rakdeel_name not in components:
+                component = component_type(rak_id=rakdeel.rak_id, rakdeel_name=rakdeel.rakdeel_name)
+                records.append(component)
+                components[rakdeel.rakdeel_name] = component
+        return components
+
+    def generate_rakdeel_fields(self) -> None:
+        """Fill missing rakdeel year and length from classified information."""
+        self._validate_structural_records()
+        for info in self.rakdeel_infos:
+            rakdeel = info.rakdeel
+            if rakdeel.bouwjaar is None and isinstance(info.bouwjaar, int):
+                rakdeel.bouwjaar = info.bouwjaar
+            if (rakdeel.lengte_m_omschrijving is None or rakdeel.lengte_m_omschrijving is NietBeschikbaar.LEEG) and (
+                isinstance(info.lengte_rakdeel, float)
+            ):
+                rakdeel.lengte_m_omschrijving = info.lengte_rakdeel
+
+    def generate_bovenbouwen(self) -> None:
+        """Generate missing bovenbouwen and fill unset fields from classified information."""
+        self._validate_structural_records()
+        components = self._add_missing_components(self.bovenbouwen, Bovenbouw)
+        for info in self.rakdeel_infos:
+            component = components[info.rakdeel.rakdeel_name]
+            if component.materiaal is NietBeschikbaar.LEEG and info.materiaal_bovenbouw is not NietBeschikbaar.LEEG:
+                component.materiaal = info.materiaal_bovenbouw
+            if component.bovenkant_deksteen_cm_tov_nap is None:
+                component.bovenkant_deksteen_cm_tov_nap = info.bovenkant_deksteen_cm
+
+    def generate_onderbouwen(self) -> None:
+        """Generate missing onderbouwen and fill unset fields from classified information."""
+        self._validate_structural_records()
+        components = self._add_missing_components(self.onderbouwen, Onderbouw)
+        for info in self.rakdeel_infos:
+            component = components[info.rakdeel.rakdeel_name]
+            if component.materiaal is NietBeschikbaar.LEEG and info.materiaal_onderbouw is not NietBeschikbaar.LEEG:
+                component.materiaal = info.materiaal_onderbouw
+            if (
+                component.materiaal_fundering is NietBeschikbaar.LEEG
+                and info.materiaal_fundering is not NietBeschikbaar.LEEG
+            ):
+                component.materiaal_fundering = info.materiaal_fundering
+
+    def generate_vloeren(self) -> None:
+        """Generate evidenced vloeren and fill unset fields from classified information."""
+        self._validate_structural_records()
+        components = self._index_by_rakdeel_name(self.vloeren)
+        for info in self.rakdeel_infos:
+            rakdeel = info.rakdeel
+            component = components.get(rakdeel.rakdeel_name)
+            if component is None:
+                if not isinstance(info.materiaal_vloer, MateriaalVloer) and info.bovenkant_vloer_cm is None:
+                    continue
+                component = Vloer(
+                    rak_id=rakdeel.rak_id, rakdeel_name=rakdeel.rakdeel_name, materiaal=info.materiaal_vloer
+                )
+                self.vloeren.append(component)
+            if component.materiaal is NietBeschikbaar.LEEG and info.materiaal_vloer is not NietBeschikbaar.LEEG:
+                component.materiaal = info.materiaal_vloer
+            if component.bovenkant_vloer_cm_tov_nap is None:
+                component.bovenkant_vloer_cm_tov_nap = info.bovenkant_vloer_cm
+
+    def generate_onderloopsheidschermen(self) -> None:
+        """Generate screens only where classified information confirms their presence."""
+        self._validate_structural_records()
+        components = self._index_by_rakdeel_name(self.onderloopsheidschermen)
+        for info in self.rakdeel_infos:
+            rakdeel = info.rakdeel
+            if info.onderloopsheidscherm is True and rakdeel.rakdeel_name not in components:
+                self.onderloopsheidschermen.append(
+                    Onderloopsheidscherm(rak_id=rakdeel.rak_id, rakdeel_name=rakdeel.rakdeel_name)
+                )
+
+    def generate_structural_components(self) -> None:
+        """Generate all missing structural records from classified rakdeel information."""
+        self.generate_rakdeel_fields()
+        self.generate_bovenbouwen()
+        self.generate_onderbouwen()
+        self.generate_vloeren()
+        self.generate_onderloopsheidschermen()
+
     def classify_gebreken(self, client: AzureOpenAI | None = None, use_cache: bool = True) -> None:
         """Classify all defect descriptions into the flat defects collection.
 
@@ -327,18 +468,18 @@ class Rak(NomicCsvMixin, BaseModel):
         """
         if self.rakdeel_infos:
             raise ValueError("Cannot extract rakdeel info while the rakdeel_infos collection is not empty")
-        response_model = _response_model(RakdeelInfo, {"rak_id", "rakdeel_id"})
+        response_model = _response_model(RakdeelInfo, {"rak_id", "rakdeel_name", "rakdeel"})
         locks = {}
         sources = []
         for rakdeel in self.rakdelen:
-            if not isinstance(rakdeel.rakdeel_id, str) or not isinstance(rakdeel.omschrijving, str):
-                raise ValueError("Cannot classify a rakdeel with an invalid rakdeel_id or omschrijving")
+            if not isinstance(rakdeel.rakdeel_name, str) or not isinstance(rakdeel.omschrijving, str):
+                raise ValueError("Cannot classify a rakdeel with an invalid rakdeel_name or omschrijving")
             locks[rakdeel.omschrijving] = Lock()
             sources.append((rakdeel, rakdeel.omschrijving))
 
         def classify(source: tuple[Rakdeel, str]) -> RakdeelInfo:
             rakdeel, description = source
-            logger.info(f"Extracting info for rakdeel {rakdeel.rakdeel_id}")
+            logger.info(f"Extracting info for rakdeel {rakdeel.rakdeel_name}")
             with locks[description]:
                 return classify_rakdeel(rakdeel, response_model, client, use_cache)
 

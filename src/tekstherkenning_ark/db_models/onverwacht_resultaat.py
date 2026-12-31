@@ -24,7 +24,7 @@ class OnverwachtResultaat(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
     extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
-    rakdeel_id: Mapped[str | None] = mapped_column(Text)
+    rakdeel_name: Mapped[str | None] = mapped_column(Text)
     waarde: Mapped[Any] = mapped_column(JSON, nullable=True)
     onverwacht_resultaat_type: Mapped[str] = mapped_column(Text, default="onbekend")
     details: Mapped[str] = mapped_column(Text, default="")

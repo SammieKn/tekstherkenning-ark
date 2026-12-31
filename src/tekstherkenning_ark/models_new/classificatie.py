@@ -110,7 +110,7 @@ def classify_gebreksomschrijving(
             {
                 **item.model_dump(),
                 "rak_id": description.rak_id,
-                "rakdeel_id": description.rakdeel_id,
+                "rakdeel_name": description.rakdeel_name,
                 "model_pad": description.model_pad,
                 "codering": description.codering,
                 "gebreksomschrijving": description,
@@ -123,7 +123,7 @@ def classify_gebreksomschrijving(
 def classify_rakdeel(
     rakdeel: Rakdeel, response_model: type[BaseModel], client: AzureOpenAI | None, use_cache: bool
 ) -> RakdeelInfo:
-    """Classify a rakdeel description and attach its source identifiers.
+    """Classify a rakdeel description and attach its source.
 
     Parameters
     ----------
@@ -139,18 +139,18 @@ def classify_rakdeel(
     Returns
     -------
     RakdeelInfo
-        Extracted information with the source rak and rakdeel identifiers.
+        Extracted information with the original source rakdeel.
 
     Raises
     ------
     ValueError
         If the source rakdeel identifier or description is invalid.
     """
-    if not isinstance(rakdeel.rakdeel_id, str) or not isinstance(rakdeel.omschrijving, str):
-        raise ValueError("Cannot classify a rakdeel with an invalid rakdeel_id or omschrijving")
+    if not isinstance(rakdeel.rakdeel_name, str) or not isinstance(rakdeel.omschrijving, str):
+        raise ValueError("Cannot classify a rakdeel with an invalid rakdeel_name or omschrijving")
     response = extract_model_from_text(
         response_model, RAKDEEL_PROMPT, rakdeel.omschrijving, client=client, use_cache=use_cache
     )
     return RakdeelInfo.model_validate(
-        {**response.model_dump(), "rak_id": rakdeel.rak_id, "rakdeel_id": rakdeel.rakdeel_id}
+        {**response.model_dump(), "rak_id": rakdeel.rak_id, "rakdeel_name": rakdeel.rakdeel_name, "rakdeel": rakdeel}
     )

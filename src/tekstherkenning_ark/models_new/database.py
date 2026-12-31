@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from tekstherkenning_ark import db_models, models_new
 from tekstherkenning_ark.db import Database
+from tekstherkenning_ark.enums import NietBeschikbaar
 from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResultaat
 
 if TYPE_CHECKING:
@@ -21,8 +22,6 @@ TDatabaseModel = TypeVar("TDatabaseModel", bound=db_models.Base)
 _JSON = TypeAdapter(JsonValue)
 
 _COLLECTIONS: tuple[tuple[str, type[BaseModel], type[db_models.Base]], ...] = (
-    ("rakdelen", models_new.Rakdeel, db_models.Rakdeel),
-    ("rakdeel_infos", models_new.RakdeelInfo, db_models.RakdeelInfo),
     ("bovenbouwen", models_new.Bovenbouw, db_models.Bovenbouw),
     ("onderbouwen", models_new.Onderbouw, db_models.Onderbouw),
     ("vloeren", models_new.Vloer, db_models.Vloer),
@@ -100,7 +99,7 @@ def _save_error(
     session.add(
         db_models.OnverwachtResultaat(
             rak_id=error.rak_id,
-            rakdeel_id=error.rakdeel_id,
+            rakdeel_name=error.rakdeel_name,
             waarde=_json_value(error.waarde),
             onverwacht_resultaat_type=error.onverwacht_resultaat_type.value,
             details=error.details,
@@ -203,6 +202,18 @@ def write_rak(rak: "Rak", database: Database) -> None:
         for description in rak.gebreksomschrijvingen:
             row = _save_row(session, description, db_models.GebrekOmschrijving, raknaam, is_listed=True)
             descriptions[id(description)] = row.id
+        rakdelen: dict[int, int] = {}
+        for rakdeel in rak.rakdelen:
+            if id(rakdeel) in rakdelen:
+                raise ValueError("A rakdeel cannot appear more than once in the rakdelen collection")
+            row = _save_row(session, rakdeel, db_models.Rakdeel, raknaam)
+            rakdelen[id(rakdeel)] = row.id
+        for info in rak.rakdeel_infos:
+            info.validate_rakdeel()
+            source_id = rakdelen.get(id(info.rakdeel))
+            if source_id is None:
+                raise ValueError(f"RakdeelInfo references an unknown rakdeel_name {info.rakdeel_name!r}")
+            _save_row(session, info, db_models.RakdeelInfo, raknaam, rakdeel_id=source_id)
         for name, _, db_type in _COLLECTIONS:
             for record in getattr(rak, name):
                 _save_row(session, record, db_type, raknaam)
@@ -245,7 +256,7 @@ def _error_model(row: db_models.OnverwachtResultaat) -> OnverwachtResultaat:
     return OnverwachtResultaat.model_validate(
         {
             "rak_id": row.rak_id,
-            "rakdeel_id": row.rakdeel_id,
+            "rakdeel_name": row.rakdeel_name,
             "waarde": row.waarde,
             "onverwacht_resultaat_type": row.onverwacht_resultaat_type,
             "details": row.details,
@@ -311,73 +322,151 @@ def read_rak(raknaam: str, database: Database, rak_type: type[TRak]) -> TRak:
         Reconstructed rak.
     """
     with database.get_session() as session:
-        rak_row = session.get(db_models.Rak, raknaam)
-        if rak_row is None:
-            raise LookupError(f"Rak {raknaam!r} was not found in the database")
-        error_rows = list(
-            session.scalars(
-                select(db_models.OnverwachtResultaat)
-                .where(db_models.OnverwachtResultaat.rak_id == raknaam)
-                .order_by(db_models.OnverwachtResultaat.id)
-            )
+        return _read_rak(session, raknaam, rak_type)
+
+
+def _read_rak(session: Session, raknaam: str, rak_type: type[TRak]) -> TRak:
+    """Reconstruct a rak using an existing session."""
+    rak_row = session.get(db_models.Rak, raknaam)
+    if rak_row is None:
+        raise LookupError(f"Rak {raknaam!r} was not found in the database")
+    error_rows = list(
+        session.scalars(
+            select(db_models.OnverwachtResultaat)
+            .where(db_models.OnverwachtResultaat.rak_id == raknaam)
+            .order_by(db_models.OnverwachtResultaat.id)
         )
-        errors: dict[tuple[str, int | str, str], OnverwachtResultaat] = {}
-        listed_errors = []
-        for row in error_rows:
-            error = _error_model(row)
-            if row.table_name is None and not row.is_listed:
-                raise ValueError(f"Unexpected result {row.id} has no location and is not in the rak list")
-            if row.table_name == "rakken" and row.rak_row_id != raknaam:
-                raise ValueError(f"Unexpected result {row.id} references another rak")
-            if row.is_listed:
-                listed_errors.append(error)
-            if row.table_name is not None:
-                key = row.rak_row_id if row.table_name == "rakken" else row.row_id
-                if key is None or row.column_name is None:
-                    raise ValueError(f"Unexpected result {row.id} has an incomplete location")
-                location = (row.table_name, key, row.column_name)
-                if location in errors:
-                    raise ValueError(f"Multiple unexpected results reference {location}")
-                errors[location] = error
+    )
+    errors: dict[tuple[str, int | str, str], OnverwachtResultaat] = {}
+    listed_errors = []
+    for row in error_rows:
+        error = _error_model(row)
+        if row.table_name is None and not row.is_listed:
+            raise ValueError(f"Unexpected result {row.id} has no location and is not in the rak list")
+        if row.table_name == "rakken" and row.rak_row_id != raknaam:
+            raise ValueError(f"Unexpected result {row.id} references another rak")
+        if row.is_listed:
+            listed_errors.append(error)
+        if row.table_name is not None:
+            key = row.rak_row_id if row.table_name == "rakken" else row.row_id
+            if key is None or row.column_name is None:
+                raise ValueError(f"Unexpected result {row.id} has an incomplete location")
+            location = (row.table_name, key, row.column_name)
+            if location in errors:
+                raise ValueError(f"Multiple unexpected results reference {location}")
+            errors[location] = error
 
-        rak = _load_row(rak_row, rak_type, errors)
-        descriptions: dict[int, models_new.GebrekOmschrijving] = {}
-        listed_descriptions = []
-        for row in session.scalars(
-            select(db_models.GebrekOmschrijving)
-            .where(db_models.GebrekOmschrijving.rak_id == raknaam)
-            .order_by(db_models.GebrekOmschrijving.id)
-        ):
-            description = models_new.GebrekOmschrijving.model_validate(
-                _load_row(row, models_new.GebrekOmschrijving, errors)
+    rak = _load_row(rak_row, rak_type, errors)
+    descriptions: dict[int, models_new.GebrekOmschrijving] = {}
+    listed_descriptions = []
+    for row in session.scalars(
+        select(db_models.GebrekOmschrijving)
+        .where(db_models.GebrekOmschrijving.rak_id == raknaam)
+        .order_by(db_models.GebrekOmschrijving.id)
+    ):
+        description = models_new.GebrekOmschrijving.model_validate(
+            _load_row(row, models_new.GebrekOmschrijving, errors)
+        )
+        descriptions[row.id] = description
+        if row.is_listed:
+            listed_descriptions.append(description)
+    setattr(rak, "gebreksomschrijvingen", listed_descriptions)
+
+    rakdelen: dict[int, models_new.Rakdeel] = {}
+    for row in session.scalars(
+        select(db_models.Rakdeel).where(db_models.Rakdeel.rak_id == raknaam).order_by(db_models.Rakdeel.id)
+    ):
+        rakdelen[row.id] = models_new.Rakdeel.model_validate(_load_row(row, models_new.Rakdeel, errors))
+    setattr(rak, "rakdelen", list(rakdelen.values()))
+    infos = []
+    for row in session.scalars(
+        select(db_models.RakdeelInfo).where(db_models.RakdeelInfo.rak_id == raknaam).order_by(db_models.RakdeelInfo.id)
+    ):
+        source = rakdelen.get(row.rakdeel_id)
+        if source is None:
+            raise ValueError(f"RakdeelInfo references a rakdeel outside rak {raknaam!r}")
+        infos.append(_load_row(row, models_new.RakdeelInfo, errors, rakdeel=source))
+    setattr(rak, "rakdeel_infos", infos)
+
+    for name, model_type, db_type in _COLLECTIONS:
+        columns = inspect(db_type).columns
+        rows = session.scalars(select(db_type).where(columns["rak_id"] == raknaam).order_by(columns["id"]))
+        setattr(rak, name, [_load_row(row, model_type, errors) for row in rows])
+
+    defects = []
+    for model_type, db_type in _DEFECTS:
+        columns = inspect(db_type).columns
+        rows = session.scalars(select(db_type).where(columns["rak_id"] == raknaam))
+        for row in rows:
+            description = None
+            description_id = getattr(row, "gebreksomschrijving_id")
+            if description_id is not None:
+                if description_id not in descriptions:
+                    raise ValueError(f"Defect references a description outside rak {raknaam!r}")
+                description = descriptions[description_id]
+            defects.append(
+                (getattr(row, "volgorde"), _load_row(row, model_type, errors, gebreksomschrijving=description))
             )
-            descriptions[row.id] = description
-            if row.is_listed:
-                listed_descriptions.append(description)
-        setattr(rak, "gebreksomschrijvingen", listed_descriptions)
+    defects.sort(key=lambda item: item[0])
+    setattr(rak, "gebreken", [defect for _, defect in defects])
+    setattr(rak, "onverwachte_resultaten", listed_errors)
+    if errors:
+        raise ValueError(f"Unexpected results reference missing fields or rows: {list(errors)}")
+    return rak_type.model_validate(rak)
 
-        for name, model_type, db_type in _COLLECTIONS:
-            columns = inspect(db_type).columns
-            rows = session.scalars(select(db_type).where(columns["rak_id"] == raknaam).order_by(columns["id"]))
-            setattr(rak, name, [_load_row(row, model_type, errors) for row in rows])
 
-        defects = []
-        for model_type, db_type in _DEFECTS:
+def backfill_structural_components(raknaam: str, database: Database, rak_type: type[TRak]) -> None:
+    """Persist only missing structural records and unset classified fields in one transaction.
+
+    Parameters
+    ----------
+    raknaam : str
+        Identifier of the existing rak.
+    database : Database
+        Database containing the rak.
+    rak_type : type[TRak]
+        Pydantic rak class used to reconstruct and generate records.
+    """
+    collections = (
+        ("rakdelen", db_models.Rakdeel, ("bouwjaar", "lengte_m_omschrijving")),
+        ("bovenbouwen", db_models.Bovenbouw, ("materiaal", "bovenkant_deksteen_cm_tov_nap")),
+        ("onderbouwen", db_models.Onderbouw, ("materiaal", "materiaal_fundering")),
+        ("vloeren", db_models.Vloer, ("materiaal", "bovenkant_vloer_cm_tov_nap")),
+        ("onderloopsheidschermen", db_models.Onderloopsheidscherm, ()),
+    )
+    with database.session_factory.begin() as session:
+        if database.engine.dialect.name == "sqlite":
+            # SQLite ignores FOR UPDATE, so lock before reading the records to backfill.
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        if session.get(db_models.Rak, raknaam, with_for_update=True) is None:
+            raise LookupError(f"Rak {raknaam!r} was not found in the database")
+        rak = _read_rak(session, raknaam, rak_type)
+        rak.generate_structural_components()
+        for collection_name, db_type, fields in collections:
             columns = inspect(db_type).columns
-            rows = session.scalars(select(db_type).where(columns["rak_id"] == raknaam))
-            for row in rows:
-                description = None
-                description_id = getattr(row, "gebreksomschrijving_id")
-                if description_id is not None:
-                    if description_id not in descriptions:
-                        raise ValueError(f"Defect references a description outside rak {raknaam!r}")
-                    description = descriptions[description_id]
-                defects.append(
-                    (getattr(row, "volgorde"), _load_row(row, model_type, errors, gebreksomschrijving=description))
-                )
-        defects.sort(key=lambda item: item[0])
-        setattr(rak, "gebreken", [defect for _, defect in defects])
-        setattr(rak, "onverwachte_resultaten", listed_errors)
-        if errors:
-            raise ValueError(f"Unexpected results reference missing fields or rows: {list(errors)}")
-        return rak_type.model_validate(rak)
+            existing = {}
+            for row in session.scalars(select(db_type).where(columns["rak_id"] == raknaam).with_for_update()):
+                if row.rakdeel_name is None:
+                    continue
+                if row.rakdeel_name in existing:
+                    raise ValueError(f"Multiple {collection_name} records found for rakdeel_name {row.rakdeel_name!r}")
+                existing[row.rakdeel_name] = row
+            for record in getattr(rak, collection_name):
+                identifier = record.rakdeel_name
+                if identifier is None:
+                    continue
+                row = existing.get(identifier)
+                if row is None:
+                    if collection_name == "rakdelen":
+                        raise ValueError(f"Rakdeel {identifier!r} disappeared during backfill")
+                    _save_row(session, record, db_type, raknaam)
+                    continue
+                for field in fields:
+                    value = getattr(record, field)
+                    if (
+                        getattr(row, field) in (None, "")
+                        and value is not None
+                        and value is not NietBeschikbaar.LEEG
+                        and not isinstance(value, OnverwachtResultaat)
+                    ):
+                        setattr(row, field, str(value.value if isinstance(value, Enum) else value))

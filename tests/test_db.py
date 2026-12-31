@@ -6,7 +6,7 @@ from sqlalchemy.engine import make_url
 
 import tekstherkenning_ark.db as db_module
 from tekstherkenning_ark.db import Database, DatabaseSettings
-from tekstherkenning_ark.db_models import Base, Rak, RakdeelInfo
+from tekstherkenning_ark.db_models import Base, Rak, Rakdeel, RakdeelInfo
 
 
 def test_local_sqlite_settings_resolve_paths(tmp_path: Path) -> None:
@@ -69,7 +69,8 @@ def test_database_creates_sqlite_tables_and_reads_written_models(
     assert loaded_rak.totale_lengte_m == "12.5"
     assert len(db_module.read_models(Rak)) == 1
 
-    saved_info = db_module.write_model(RakdeelInfo(rak_id=saved_rak.raknaam))
+    source = db_module.write_model(Rakdeel(rak_id=saved_rak.raknaam, rakdeel_name="A"))
+    saved_info = db_module.write_model(RakdeelInfo(rak_id=saved_rak.raknaam, rakdeel_id=source.id))
     loaded_info = db_module.read_model(RakdeelInfo, saved_info.id)
     assert loaded_info is not None
     assert loaded_info.rak_id == "R1"

@@ -7,4 +7,4 @@ class SourceModel(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     rak_id: str = Field(min_length=1)
-    rakdeel_id: str | None = None
+    rakdeel_name: str | None = None

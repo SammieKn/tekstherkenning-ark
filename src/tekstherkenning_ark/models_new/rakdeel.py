@@ -12,7 +12,7 @@ from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResult
 class Rakdeel(NomicCsvMixin, RakBaseModel):
     """A rakdeel and its construction description."""
 
-    rakdeel_id: str | OnverwachtResultaat
+    rakdeel_name: str | OnverwachtResultaat
     omschrijving: str | OnverwachtResultaat = ""
     lengte_m_omschrijving: float | NietBeschikbaar | None | OnverwachtResultaat = None
     bouwjaar: int | None | OnverwachtResultaat = None
@@ -34,7 +34,7 @@ class Rakdeel(NomicCsvMixin, RakBaseModel):
         values = source_values(row)
         parse_number = partial(number, rak_id=required_rak_id(values))
         values.update(
-            rakdeel_id=text(values["rakdeel_id"]),
+            rakdeel_name=text(values["rakdeel_name"]),
             omschrijving=text(values["omschrijving"]),
             bouwjaar=parse_number(values.get("bouwjaar"), "bouwjaar", optional=True, allow_unavailable=False),
             lengte_m_omschrijving=parse_number(

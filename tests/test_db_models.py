@@ -10,7 +10,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, configure_mappers
 
 from tekstherkenning_ark import db_models, models_new
-from tekstherkenning_ark.db_models import Base, GebrekOmschrijving, OnverwachtResultaat, Rak, RakdeelInfo, Scheur
+from tekstherkenning_ark.db_models import (
+    Base,
+    GebrekOmschrijving,
+    OnverwachtResultaat,
+    Rak,
+    Rakdeel,
+    RakdeelInfo,
+    Scheur,
+)
 
 MODEL_NAMES = [name for name in db_models.__all__ if name != "Base"]
 RAK_COLLECTIONS = {
@@ -56,11 +64,15 @@ def test_columns_match_declared_pydantic_fields(name: str) -> None:
     omitted = RAK_COLLECTIONS if name == "Rak" else set()
     if issubclass(model, models_new.Gebrek):
         omitted = {"gebreksomschrijving"}
+    if name == "RakdeelInfo":
+        omitted = {"rakdeel"}
     extra = {"extra_data"} if name == "Rak" else {"id", "extra_data"}
     if name == "OnverwachtResultaat":
         extra |= {"table_name", "row_id", "rak_row_id", "column_name", "is_listed"}
     if name == "GebrekOmschrijving":
         extra.add("is_listed")
+    if name == "RakdeelInfo":
+        extra.add("rakdeel_id")
     if issubclass(model, models_new.Gebrek):
         extra |= {"gebreksomschrijving_id", "volgorde"}
 
@@ -76,7 +88,7 @@ def test_columns_match_declared_pydantic_fields(name: str) -> None:
 
 
 def test_tables_have_expected_foreign_keys_and_no_orm_relationships() -> None:
-    """Foreign keys reference the rak and, for defects, their source description."""
+    """Foreign keys reference the rak and classified records' sources."""
     configure_mappers()
     assert [column.key for column in inspect(Rak).primary_key] == ["raknaam"]
     for mapper in Base.registry.mappers:
@@ -91,6 +103,8 @@ def test_tables_have_expected_foreign_keys_and_no_orm_relationships() -> None:
             assert next(iter(mapper.columns["rak_id"].foreign_keys)).onupdate == "CASCADE"
         if "gebreksomschrijving_id" in mapper.columns:
             expected.add(("gebreksomschrijving_id", "gebrek_omschrijvingen.id"))
+        if mapper.class_ is RakdeelInfo:
+            expected.add(("rakdeel_id", "rakdelen.id"))
         if "rak_row_id" in mapper.columns:
             expected.add(("rak_row_id", "rakken.raknaam"))
         assert {(fk.parent.key, fk.target_fullname) for fk in mapper.local_table.foreign_keys} == expected
@@ -104,8 +118,10 @@ def test_foreign_keys_enforce_links_and_cascade_rak_rename(connection: Connectio
         session.flush()
         description = GebrekOmschrijving(rak_id="R1", codering="GB1", omschrijving="Scheur", figuurnummer="")
         session.add(description)
+        source = Rakdeel(rak_id="R1", rakdeel_name="D1")
+        session.add(source)
         session.flush()
-        info = RakdeelInfo(rak_id="R1", rakdeel_id="D1")
+        info = RakdeelInfo(rak_id="R1", rakdeel_name="D1", rakdeel_id=source.id)
         scheur = Scheur(rak_id="R1", gebreksomschrijving_id=description.id)
         session.add_all([info, scheur])
         session.commit()
@@ -120,7 +136,7 @@ def test_foreign_keys_enforce_links_and_cascade_rak_rename(connection: Connectio
         assert scheur.rak_id == "R2"
         assert scheur.gebreksomschrijving_id == description.id
 
-        session.add(RakdeelInfo(rak_id="missing"))
+        session.add(RakdeelInfo(rak_id="missing", rakdeel_id=source.id))
         with pytest.raises(IntegrityError):
             session.flush()
         session.rollback()
@@ -131,6 +147,11 @@ def test_foreign_keys_enforce_links_and_cascade_rak_rename(connection: Connectio
         session.rollback()
 
         session.add(Scheur(rak_id="R2", gebreksomschrijving_id=-1))
+        with pytest.raises(IntegrityError):
+            session.flush()
+        session.rollback()
+
+        session.add(RakdeelInfo(rak_id="R2", rakdeel_id=-1))
         with pytest.raises(IntegrityError):
             session.flush()
         session.rollback()
@@ -175,13 +196,18 @@ def test_plain_values_and_error_details_round_trip(connection: Connection) -> No
     with Session(connection) as session:
         session.add(Rak(raknaam="R1", totale_lengte_m="12.5"))
         session.flush()
-        info = RakdeelInfo(rak_id="R1", rakdeel_id="D1", bouwjaar="1998", onderloopsheidscherm="NM")
-        scheur = Scheur(rak_id="R1", rakdeel_id="D1", lengte_cm="ERR")
+        source = Rakdeel(rak_id="R1", rakdeel_name="D1")
+        session.add(source)
+        session.flush()
+        info = RakdeelInfo(
+            rak_id="R1", rakdeel_name="D1", rakdeel_id=source.id, bouwjaar="1998", onderloopsheidscherm="NM"
+        )
+        scheur = Scheur(rak_id="R1", rakdeel_name="D1", lengte_cm="ERR")
         session.add_all([info, scheur])
         session.flush()
         error = OnverwachtResultaat(
             rak_id="R1",
-            rakdeel_id="D1",
+            rakdeel_name="D1",
             table_name=Scheur.__tablename__,
             row_id=scheur.id,
             column_name="lengte_cm",

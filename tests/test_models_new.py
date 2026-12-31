@@ -96,7 +96,7 @@ def test_original_scalar_fields_are_preserved(old: type[BaseModel], new: type[Ba
         }:
             continue
         original = old.model_fields[name]
-        copied = new.model_fields[name]
+        copied = new.model_fields["rakdeel_name" if name == "rakdeel_id" else name]
         assert copied.is_required() == original.is_required()
         assert copied.default == original.default
         assert copied.metadata == [item for item in original.metadata if not isinstance(item, WrapValidator)]
@@ -135,11 +135,11 @@ def test_rak_contains_flat_records_and_preserves_source_data() -> None:
     rak = models_new.Rak(
         raknaam="BOW0501",
         totale_lengte_m=205.5,
-        rakdelen=[models_new.Rakdeel(rak_id="BOW0501", rakdeel_id="Constructie A", omschrijving="Constructie")],
+        rakdelen=[models_new.Rakdeel(rak_id="BOW0501", rakdeel_name="Constructie A", omschrijving="Constructie")],
         gebreksomschrijvingen=[
             models_new.GebrekOmschrijving(
                 rak_id="BOW0501",
-                rakdeel_id="Constructie A",
+                rakdeel_name="Constructie A",
                 model_pad="onderbouw/palen",
                 codering="BOW0501/P1.22/GB",
                 omschrijving="Scheur",
@@ -149,7 +149,7 @@ def test_rak_contains_flat_records_and_preserves_source_data() -> None:
         ],
         gebreken=[
             models_new.ScheurHout(
-                rak_id="BOW0501", rakdeel_id="Constructie A", codering="BOW0501/P1.22/GB", diepte_cm=3
+                rak_id="BOW0501", rakdeel_name="Constructie A", codering="BOW0501/P1.22/GB", diepte_cm=3
             )
         ],
     )
@@ -171,7 +171,7 @@ def test_rak_collections_are_independent() -> None:
     """Adding a record to one rak does not change another rak."""
     first = models_new.Rak(raknaam="A", totale_lengte_m=1)
     second = models_new.Rak(raknaam="B", totale_lengte_m=2)
-    first.rakdelen.append(models_new.Rakdeel(rak_id="A", rakdeel_id="A"))
+    first.rakdelen.append(models_new.Rakdeel(rak_id="A", rakdeel_name="A"))
     assert second.rakdelen == []
 
 
@@ -185,7 +185,7 @@ def test_every_rak_record_has_a_rakdeel_identifier_field() -> None:
             record_type = get_args(record_type)[0]
         variants = get_args(record_type) if get_origin(record_type) in (Union, UnionType) else (record_type,)
         for variant in variants:
-            assert "rakdeel_id" in variant.model_fields, variant.__name__
+            assert "rakdeel_name" in variant.model_fields, variant.__name__
 
 
 def test_rak_does_not_store_auxiliary_nomic_records() -> None:
@@ -232,7 +232,7 @@ def test_unexpected_result_is_preserved_in_component_field() -> None:
     assert restored.aangetast.waarde == "onbekend"
 
     rakdeel = models_new.Rakdeel(
-        rak_id="A", rakdeel_id="A", bouwjaar=models_new.OnverwachtResultaat(rak_id="A", waarde="onbekend")
+        rak_id="A", rakdeel_name="A", bouwjaar=models_new.OnverwachtResultaat(rak_id="A", waarde="onbekend")
     )
     restored_rakdeel = models_new.Rakdeel.model_validate_json(rakdeel.model_dump_json())
     assert isinstance(restored_rakdeel.bouwjaar, models_new.OnverwachtResultaat)

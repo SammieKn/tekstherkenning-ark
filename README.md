@@ -52,7 +52,8 @@ Azure identity. The same settings select the target database for Alembic command
 The SQLAlchemy schemas mirror the declared fields in `models_new`. `raknaam` is the
 primary key of `rakken`, and every record has a `rak_id` referencing it; changing a
 raknaam cascades to those references. Classified defects can reference their source
-`gebreksomschrijving`. There is no foreign key from `rakdeel_info` to `rakdeel` yet.
+`gebreksomschrijving`. Each `rakdeel_info` references its source `rakdeel`; its database
+row stores a foreign key to that rakdeel.
 
 `Rak.to_db()` writes a new rak and all its records in one transaction; writing an existing
 raknaam raises an error. `Rak.from_db(raknaam)` reconstructs the rak and its collections.
@@ -67,9 +68,9 @@ unexpected results are retained as well. Extra fields and unexpected values must
 JSON-compatible, otherwise writing fails. A valid nonempty raknaam is required to store
 a rak.
 
-The migration history has been reset. It does not upgrade databases created with the
-previous revisions: back up or remove the old database before initializing a new one.
-Initialize the configured database separately with:
+The migration baseline does not yet include the new `rakdeel_info` foreign key and must
+be reset before initializing a fresh database. Existing databases cannot be used with the
+new schema without rebuilding them. After resetting the baseline, initialize with:
 
 ```powershell
 uv run alembic upgrade head
@@ -117,7 +118,8 @@ Een CSV-artifact kan worden ingelezen als DataFrame met `artifact.to_dataframe()
 een ontbrekend CSV-pad of bestand geeft een foutmelding.
 
 Om een rak in het nieuwe platte model in te lezen, de omschrijvingen te classificeren,
-de rak in de database op te slaan en de aantallen te bekijken:
+de constructieonderdelen te genereren, de rak in de database op te slaan en de aantallen
+te bekijken:
 
 ```powershell
 uv run alembic upgrade head
@@ -132,6 +134,23 @@ ontstaan. Het script gebruikt `data\.cache` en schrijft geen exportbestand. Migr
 worden niet automatisch uitgevoerd; het script geeft een fout als een rak met dezelfde
 naam al in de database staat.
 
+Een opgeslagen rak kan zonder nieuwe classificatie vanuit de geconfigureerde database
+naar Excel worden geëxporteerd:
+
+```powershell
+uv run python scripts\db_rak_to_excel.py BOW0501
+uv run python scripts\db_rak_to_excel.py BOW0501 --output-dir data\excel_exports
+```
+
+Standaard wordt `data\nomic\processed\BOW0501.xlsx` aangemaakt. Een bestaand bestand
+wordt niet overschreven. De werkbladen volgen de platte lijsten van het nieuwe Rak-model;
+geclassificeerde gebreken staan ook per type op een apart werkblad. Velden van de
+gekoppelde gebreksomschrijving krijgen het voorvoegsel `gebreksomschrijving_`.
+Geneste waarden, zoals onverwachte resultaten in een veld en extra JSON-data, worden
+als JSON-tekst in een cel opgeslagen. Het werkblad `onverwachte_resultaten` bevat ook
+veldfouten met hun werkblad, rijnummer en veldnaam. Document-, samenvatting- en
+wijzigingsgegevens ontbreken omdat deze niet in de database worden opgeslagen.
+
 In het nieuwe platte model kunnen de bronbeschrijvingen afzonderlijk worden geclassificeerd:
 
 ```python
@@ -142,6 +161,7 @@ from tekstherkenning_ark.models_new import Rak
 rak = Rak.from_nomic(Nomic.from_csvs(Path(r"data\nomic\csv\AMS0204")))
 rak.extract_rakdelen_info()  # vult rak.rakdeel_infos
 rak.classify_gebreken()  # vult rak.gebreken
+rak.generate_structural_components()  # vult de ontbrekende constructieonderdelen
 ```
 
 Hiervoor wordt de bestaande LLM-configuratie en cache gebruikt. Elk gebrek verwijst via
@@ -150,6 +170,15 @@ niet uniek zijn. Een omschrijving zonder gebrek levert geen gebrekrecord op.
 Een methode geeft een fout als de bijbehorende resultatenlijst al gevuld is; maak die
 lijst expliciet leeg om opnieuw te classificeren. Bij een classificatiefout wordt de
 resultatenlijst niet gedeeltelijk gevuld.
+
+De generatie maakt per rakdeel een bovenbouw en onderbouw aan. Een vloer wordt alleen
+aangemaakt als materiaal of hoogte bekend is; een onderloopsheidscherm alleen als de
+classificatie de aanwezigheid bevestigt. Bestaande waarden blijven behouden en
+bouwjaar en lengte worden aangevuld vanuit `rakdeel_infos`. De afzonderlijke methoden
+`generate_rakdeel_fields`, `generate_bovenbouwen`, `generate_onderbouwen`,
+`generate_vloeren` en `generate_onderloopsheidschermen` zijn ook apart te gebruiken.
+De hoogteconversies volgen de bestaande workflow. De oude berekende indicatoren zijn
+nog niet geïmplementeerd in het platte model.
 
 `Rak.from_nomic_csvs(csv_dir)` leest de oorspronkelijke gebrekomschrijvingen in op de
 bijbehorende onderdelen, zonder een LLM aan te roepen. De bronrijen staan in

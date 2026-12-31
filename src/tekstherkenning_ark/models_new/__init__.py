@@ -1,6 +1,6 @@
 """Flat Pydantic models for rak data.
 
-``Rak`` owns the record collections. Each record has a ``rakdeel_id`` for its
+``Rak`` owns the record collections. Each record has a ``rakdeel_name`` for its
 associated rakdeel; it may be absent for rak-wide or unassigned records.
 Individual records do not contain other record collections; each classified
 defect can reference its original description. Models backed by Nomic source

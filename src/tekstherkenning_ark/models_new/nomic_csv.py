@@ -14,9 +14,12 @@ from tekstherkenning_ark.models_new.onverwacht_resultaat import OnverwachtResult
 logger = get_logger(__name__)
 TEnum = TypeVar("TEnum", bound=Enum)
 
+# Nomic's "rakdeel_id" column holds the rakdeel's name, not a database identifier.
+NOMIC_FIELD_NAMES = {"rakdeel_id": "rakdeel_name"}
+
 
 def source_values(row: pd.Series) -> dict[str, Any]:
-    """Preserve scalar source columns, replacing pandas missing values with None.
+    """Map scalar source columns to field names, replacing pandas missing values with None.
 
     Parameters
     ----------
@@ -26,14 +29,14 @@ def source_values(row: pd.Series) -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        Source values indexed by column name.
+        Source values indexed by field name.
 
     Raises
     ------
     ValueError
         If columns are duplicated or a source value is not scalar.
     """
-    if not row.index.is_unique:
+    if not row.index.is_unique or not row.rename(index=NOMIC_FIELD_NAMES).index.is_unique:
         raise ValueError("Nomic dataframe columns must be unique")
     values = {}
     for key, value in row.items():
@@ -45,7 +48,7 @@ def source_values(row: pd.Series) -> dict[str, Any]:
             value = None
         elif hasattr(value, "item"):
             value = value.item()
-        values[key] = value
+        values[NOMIC_FIELD_NAMES.get(key, key)] = value
     return values
 
 

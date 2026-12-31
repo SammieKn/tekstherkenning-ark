@@ -15,7 +15,7 @@ class GebrekOmschrijving(Base):
     rak_id: Mapped[str] = mapped_column(Text, ForeignKey("rakken.raknaam", onupdate="CASCADE"))
     extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     is_listed: Mapped[bool] = mapped_column(Boolean, default=True)
-    rakdeel_id: Mapped[str | None] = mapped_column(Text)
+    rakdeel_name: Mapped[str | None] = mapped_column(Text)
     bron: Mapped[str | None] = mapped_column(Text)
     bron_rij: Mapped[str | None] = mapped_column(Text)
     pagina: Mapped[str | None] = mapped_column(Text)

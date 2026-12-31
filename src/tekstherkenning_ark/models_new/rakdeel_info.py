@@ -1,5 +1,8 @@
-from pydantic import Field
+from typing import Self
 
+from pydantic import Field, model_validator
+
+from tekstherkenning_ark.constants import NAP_CM_HOOGTE_WATERLIJN
 from tekstherkenning_ark.enums import (
     MateriaalBovenbouw,
     MateriaalFundering,
@@ -8,10 +11,13 @@ from tekstherkenning_ark.enums import (
     NietBeschikbaar,
 )
 from tekstherkenning_ark.models_new.base import SourceModel
+from tekstherkenning_ark.models_new.rakdeel import Rakdeel
 
 
 class RakdeelInfo(SourceModel):
     """Structured information extracted from a Rakdeel description."""
+
+    rakdeel: Rakdeel
 
     bouwjaar: int | NietBeschikbaar = Field(
         gt=1600,
@@ -89,3 +95,32 @@ class RakdeelInfo(SourceModel):
             "Tel alleen de genoemde constructiehoogtes tussen deze twee punten op."
         ),
     )
+
+    @model_validator(mode="after")
+    def validate_rakdeel(self) -> Self:
+        """Check that the identifiers agree with the referenced source."""
+        if self.rak_id != self.rakdeel.rak_id or self.rakdeel_name != self.rakdeel.rakdeel_name:
+            raise ValueError("RakdeelInfo identifiers conflict with the referenced rakdeel")
+        return self
+
+    @property
+    def bovenkant_vloer_cm(self) -> float | None:
+        """Return the inferred floor height relative to NAP in centimetres."""
+        if isinstance(self.nap_tot_bovenkant_vloer_cm, float):
+            return self.nap_tot_bovenkant_vloer_cm
+        if isinstance(self.onderzijde_constructie_nap_cm, float) and isinstance(
+            self.afstand_onderzijde_constructie_tot_bovenkant_vloer_cm, float
+        ):
+            return self.onderzijde_constructie_nap_cm - self.afstand_onderzijde_constructie_tot_bovenkant_vloer_cm
+        if isinstance(self.waterlijn_tot_bovenkant_vloer_cm, float):
+            return self.waterlijn_tot_bovenkant_vloer_cm + NAP_CM_HOOGTE_WATERLIJN
+        return None
+
+    @property
+    def bovenkant_deksteen_cm(self) -> float | None:
+        """Return the inferred coping height relative to NAP in centimetres."""
+        if isinstance(self.bovenkant_deksteen_tot_nap_cm, float):
+            return self.bovenkant_deksteen_tot_nap_cm
+        if isinstance(self.bovenkant_deksteen_tot_waterlijn_cm, float):
+            return self.bovenkant_deksteen_tot_waterlijn_cm - NAP_CM_HOOGTE_WATERLIJN
+        return None
